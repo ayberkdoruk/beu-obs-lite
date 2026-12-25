@@ -37,7 +37,7 @@ const server = createServer(async (req, res) => {
     Readable.fromWeb(response.body).on("error", () => res.destroy()).pipe(res);
   } catch {
     if (!res.headersSent) res.writeHead(502);
-    res.end("BEU OBS unavailable");
+    res.end("BEUN OBS unavailable");
   }
 });
-server.listen(port, host, () => console.log("BEÜ OBS Lite  " + origin + "  (Ctrl+C)"));
+server.listen(port, host, () => console.log("BEUN OBS Lite  " + origin + "  (Ctrl+C)"));

@@ -1363,7 +1363,7 @@ async function openCategory(categoryKey, { semesterValue = null, filterValues = 
       return;
     }
 
-    // BEÜ bazı modülleri yalnızca oturuma ait menü bağlantısından açar.
+    // BEUN bazı modülleri yalnızca oturuma ait menü bağlantısından açar.
     if (!isPostback && !category.menuLabel && (!result.response.ok || /\/(?:404|error)\.aspx/i.test(result.finalUrl))) {
       await Promise.all([overviewPending, classAverageQueue]);
       if (isStale()) return;

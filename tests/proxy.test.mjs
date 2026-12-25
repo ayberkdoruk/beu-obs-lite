@@ -7,7 +7,7 @@ const obs = "https://obs.beun.edu.tr";
 const login = "/oibs/std/login.aspx";
 const headers = { Origin: local, "X-OBS-Referer": obs + login, "X-OBS-Cookie": "fixture=test" };
 
-test("OBS post and redirect stay on BEÜ and update the session", async t => {
+test("OBS post and redirect stay on BEUN and update the session", async t => {
   const calls = [];
   t.mock.method(globalThis, "fetch", async (url, init) => {
     calls.push({ url, init });

@@ -1,4 +1,4 @@
-"""Exercise BEÜ markup in a fresh browser using fictional data and intercepted OBS routes."""
+"""Exercise BEUN markup in a fresh browser using fictional data and intercepted OBS routes."""
 import functools
 import http.server
 import pathlib
@@ -89,6 +89,8 @@ def run():
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.route("**/{oibs,__site}/**", intercept)
         page.goto(f"http://127.0.0.1:{server.server_port}/")
+        expect(page).to_have_title("BEUN OBS Lite")
+        expect(page.locator("h1")).to_have_text("BEUN OBS Lite")
         expect(page.locator("#logout-btn")).to_be_hidden()
         page.fill("#username", "000000")
         page.fill("#password", "fictional")
@@ -127,7 +129,7 @@ def run():
         assert not errors, errors
         browser.close()
     server.shutdown()
-    print("PASS BEU sign-in, overview, feed, 10 modules, filters, layout and logout")
+    print("PASS BEUN sign-in, overview, feed, 10 modules, filters, layout and logout")
 
 
 if __name__ == "__main__":

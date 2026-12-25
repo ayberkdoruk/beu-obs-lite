@@ -1,4 +1,4 @@
-# BEÜ OBS Lite
+# BEUN OBS Lite
 
 **Türkçe** · [English](README.en.md)
 
@@ -20,7 +20,7 @@ Windows’ta proje klasöründeki **Baslat.cmd** dosyasına çift tıklayarak da
 2. Öğrenci numaranız, OBS şifreniz ve görseldeki işlemin sonucuyla giriş yapın. Görsel eskidiyse yenileme düğmesini kullanın.
 3. Bitirdiğinizde **Çıkış Yap** düğmesine basın. Sunucuyu durdurmak için terminalde Ctrl+C kullanın.
 
-Resmî OBS sekmesindeki oturum aktarılmaz. e-Devlet girişi, şifre sıfırlama, ders kaydı ve resmî işlemler için [BEÜ OBS](https://obs.beun.edu.tr/oibs/std/login.aspx) adresini kullanın. GitHub Pages gibi yalnızca dosya sunan bir hizmet tek başına yeterli değildir.
+Resmî OBS sekmesindeki oturum aktarılmaz. e-Devlet girişi, şifre sıfırlama, ders kaydı ve resmî işlemler için [BEUN OBS](https://obs.beun.edu.tr/oibs/std/login.aspx) adresini kullanın. GitHub Pages gibi yalnızca dosya sunan bir hizmet tek başına yeterli değildir.
 
 ## Ekranlar
 

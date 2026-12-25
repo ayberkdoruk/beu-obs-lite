@@ -194,7 +194,7 @@ export function parseStudentClassYear(htmlText) {
   return text.match(/\/\s*([1-9])\s*$/)?.[1] || "";
 }
 
-// BEÜ kartında etiket ve değer ayrı span elemanlarıdır.
+// BEUN kartında etiket ve değer ayrı span elemanlarıdır.
 function parseGradeCard(card) {
   const code = card.querySelector('[id$="_lblDersKod"]');
   if (!code) return null;

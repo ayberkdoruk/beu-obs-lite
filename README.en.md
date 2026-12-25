@@ -1,4 +1,4 @@
-# BEÜ OBS Lite
+# BEUN OBS Lite
 
 [Türkçe](README.md) · **English**
 
