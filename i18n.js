@@ -3,7 +3,7 @@
 import { getPref, setPref } from "./prefs.js";
 
 const EN = {
-  "Samsun Üniversitesi OBS için açık kaynaklı, sade bir alternatif.": "An open-source, simple alternative to the Samsun University OBS portal.",
+  "Zonguldak Bülent Ecevit Üniversitesi için sade bir OBS arayüzü.": "A simpler student portal for Zonguldak Bülent Ecevit University.",
   "Koyu tema": "Dark theme",
   "Açık tema": "Light theme",
   "Çıkış Yap": "Log out",
@@ -50,21 +50,21 @@ const EN = {
   "Duyurular": "Announcements",
   "Haberler": "News",
   "Tümünü gör": "View all",
-  "samsun.edu.tr içeriği alınamadı.": "Could not load content from samsun.edu.tr.",
-  "Bölümün OBS'den okunamadığı için sınav takvimi bulunamadı.": "The exam schedule could not be found because your department could not be read from OBS.",
-  "Bölümün ({department}) internet sitesi tanımlı olmadığı için sınav takvimi bulunamadı.": "The exam schedule could not be found because no website is defined for your department ({department}).",
-  "Sınıfın OBS'den okunamadığı için sınav takvimi bulunamadı.": "The exam schedule could not be found because your year could not be read from OBS.",
-  "Bölümün sitesinde henüz sınav takvimi duyurulmadı.": "No exam schedule has been announced on your department's website yet.",
-  "Duyuruyu bölüm sitesinde aç": "Open the announcement on the department site",
-  "Sınav takvimini indir": "Download the exam schedule",
-  "Duyuruda okunabilir bir sınav tablosu (Excel) bulunamadı. Duyuruyu bölüm sitesinden açabilirsin.": "No readable exam table (Excel) was found in the announcement. You can open it on the department site.",
-  "Bu sınav takvimi alınamadı. Duyuruyu bölüm sitesinden açabilirsin.": "This exam schedule could not be loaded. You can open the announcement on the department site.",
-  "Bu tabloda {n}. sınıf için sınav bulunamadı.": "No exams for year {n} were found in this table.",
-  "{n} dk": "{n} min",
-  "Tarih belirtilmemiş": "Date not specified",
-  "Bugün": "Today",
+  "beun.edu.tr içeriği alınamadı.": "Could not load content from beun.edu.tr.",
+  "Resmî OBS ve e-Devlet girişi ↗": "Official OBS and e-Government sign-in ↗",
+  "OBS giriş işlemini tamamlayamadı. Resmî OBS üzerinden kontrol et.": "Sign-in could not be completed. Check the official OBS portal.",
   "Sınav": "Exam",
   "Ödev/Proje": "Assignment/Project",
+  "Bugün": "Today",
+  "Sınav Adı": "Exam",
+  "Tarihi": "Date",
+  "E.Oran": "Weight",
+  "Sınava Girebilir?": "Eligible?",
+  "Toplam Devamsızlık Saati": "Hours absent",
+  "Ders Kodu": "Course code",
+  "Ders Adı": "Course name",
+  "Krd": "Credits",
+  "Snf": "Year",
   "Yarın": "Tomorrow",
   "{n} gün sonra": "in {n} days",
   "Geçti": "Past",
@@ -146,7 +146,7 @@ const EN = {
 
 const DICTIONARIES = { en: EN, tr: {} };
 
-let lang = getPref("samu_lang", "tr") === "en" ? "en" : "tr";
+let lang = getPref("beu_lang", "tr") === "en" ? "en" : "tr";
 
 export function getLang() {
   return lang;
@@ -164,7 +164,7 @@ export function t(key, vars) {
 
 export function setLang(next) {
   lang = next === "en" ? "en" : "tr";
-  setPref("samu_lang", lang);
+  setPref("beu_lang", lang);
   document.documentElement.lang = lang;
 }
 

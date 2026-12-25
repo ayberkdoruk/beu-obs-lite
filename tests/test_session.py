@@ -19,7 +19,7 @@ def check(n, ok, info=""): res.append(ok); print("PASS" if ok else "FAIL", n, in
 with sync_playwright() as p:
     b = p.chromium.launch(channel="chrome")
     def open_page(session, home=HOME, offline=False, lang="tr"):
-        ctx = b.new_context(); ctx.add_cookies([{"name": "samu_lang", "value": lang, "url": BASE}])
+        ctx = b.new_context(); ctx.add_cookies([{"name": "beu_lang", "value": lang, "url": BASE}])
         pg = ctx.new_page(); pg.set_default_timeout(5000); held = []
         def handle(route):
             path = urlparse(route.request.url).path
@@ -28,7 +28,7 @@ with sync_playwright() as p:
             if path.endswith("index.aspx") and not held: held.append((route, h)); return
             if offline: return route.abort()
             route.fulfill(status=200, headers=h, body=LOGIN if path.endswith("login.aspx") else "<p></p>")
-        pg.route("http://127.0.0.1:8799/**", handle)
+        pg.route("**/{oibs,__site}/**", handle)
         pg.add_init_script((SESSION if session else "") + WATCH)
         pg.goto(BASE); pg.wait_for_timeout(500)
         def finish():

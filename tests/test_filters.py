@@ -37,7 +37,7 @@ with sync_playwright() as p:
     b=p.chromium.launch(channel="chrome")
     def start(**k):
         st.clear(); st.update(ready=False,fail=0,posts=0,gets=0,**k)
-        pg=b.new_context().new_page(); pg.set_default_timeout(5000); pg.set_default_navigation_timeout(20000); pg.route("http://127.0.0.1:8799/**",handle)
+        pg=b.new_context().new_page(); pg.set_default_timeout(5000); pg.set_default_navigation_timeout(20000); pg.route("**/{oibs,__site}/**",handle)
         pg.add_init_script("sessionStorage.setItem('obs_cookies','a=b');sessionStorage.setItem('obs_authenticated','1')")
         pg.goto(f"http://127.0.0.1:{srv.server_port}/"); pg.wait_for_selector("#category-hub:not(.hidden)"); pg.wait_for_timeout(300)
         pg.evaluate("document.querySelector('.category-card[data-category=departmentSchedule]').click()"); pg.wait_for_function("document.querySelector('#module-content').innerText.includes('DERS-1-1-1')")

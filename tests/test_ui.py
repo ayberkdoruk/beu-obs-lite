@@ -42,7 +42,7 @@ with sync_playwright() as p:
             h["X-OBS-Final-Url"] = path
             if path in st["delay"]: held.append((route, h, body)); return
             route.fulfill(status=code, headers=h, body=body)
-        pg.route("http://127.0.0.1:8799/**", handle)
+        pg.route("**/{oibs,__site}/**", handle)
         pg.add_init_script("sessionStorage.setItem('obs_cookies','a=b');sessionStorage.setItem('obs_authenticated','1')")
         pg.goto(BASE); pg.wait_for_selector("#category-hub:not(.hidden)")
         return pg, held

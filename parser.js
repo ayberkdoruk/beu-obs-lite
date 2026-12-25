@@ -164,7 +164,7 @@ export function parseStudentOverviewHtml(htmlText) {
     name = cleanText(numberAfterName[1]);
   }
   name = cleanText(name).replace(/^(?:Hoş\s*geldiniz?|Sayın)\s*[:,]?\s*/i, "");
-  const registrationText = findLabeledValue(doc, ["Kayıt Tarihi", "İlk Kayıt Tarihi", "Üniversiteye Kayıt Tarihi"]);
+  const registrationText = cleanText(doc.getElementById("lblKayitTarih")?.textContent) || findLabeledValue(doc, ["Kayıt Tarihi", "İlk Kayıt Tarihi", "Üniversiteye Kayıt Tarihi"]);
   const registrationDate = registrationText.match(/\b(?:\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|\d{4}-\d{2}-\d{2})\b/)?.[0] || "";
   const selectedOption = semesters.find((semester) => semester.value === selectedSemester);
 
@@ -172,10 +172,11 @@ export function parseStudentOverviewHtml(htmlText) {
     name,
     photoSrc: photo?.getAttribute("src") || "",
     studentNumber,
-    agno: findAgno(doc),
+    agno: cleanText(doc.getElementById("lblAGNO")?.textContent).match(/[0-4](?:[.,]\d{1,3})?/)?.[0] || findAgno(doc),
+    faculty: cleanText(doc.getElementById("lblFakAd")?.textContent),
     registrationDate,
-    activeTerm: selectedOption?.label || findLabeledValue(doc, ["Aktif Dönem", "Dönem"], isTermName),
-    learningInfo: findLabeledValue(doc, ["Öğrenim Bilgisi", "Öğrenim Türü", "Program", "Bölüm"], (value, separated) => separated),
+    activeTerm: selectedOption?.label || cleanText(doc.getElementById("lblAktifDonem")?.textContent) || findLabeledValue(doc, ["Aktif Dönem", "Dönem"], isTermName),
+    learningInfo: cleanText(doc.getElementById("lblProgAd")?.textContent) || findLabeledValue(doc, ["Öğrenim Bilgisi", "Öğrenim Türü", "Program", "Bölüm"], (value, separated) => separated),
   };
 }
 
@@ -193,17 +194,33 @@ export function parseStudentClassYear(htmlText) {
   return text.match(/\/\s*([1-9])\s*$/)?.[1] || "";
 }
 
-// "Bil. Ve Bil. F." gibi kısaltmayı, yalnızca her kelimesi uyuşuyorsa tam adla değiştirir.
-export function expandFacultyName(shortName, fullName) {
-  const words = (value) => cleanText(value).toLocaleLowerCase("tr-TR").split(/[\s.]+/).filter(Boolean);
-  const short = words(shortName);
-  const full = words(fullName);
-  const matches = short.length === full.length && short.every((part, index) => full[index].startsWith(part));
-  return matches && short.length ? cleanText(fullName) : cleanText(shortName);
+// BEÜ kartında etiket ve değer ayrı span elemanlarıdır.
+function parseGradeCard(card) {
+  const code = card.querySelector('[id$="_lblDersKod"]');
+  if (!code) return null;
+  const heading = cleanText(code.parentElement.textContent.split("|")[0]);
+  const courseCode = cleanText(code.textContent);
+  const rest = heading.slice(courseCode.length).trim();
+  const branch = rest.match(/^\(([^)]+)\)/)?.[1] || "";
+  const value = suffix => cleanText(card.querySelector('[id$="_lblCard' + suffix + '"]')?.nextElementSibling?.textContent);
+  const exams = Array.from(card.querySelectorAll(".ex-i"), row => {
+    const [label, score, , classAverage] = Array.from(row.cells, cell => cleanText(cell.textContent));
+    return { label, score: score || "--", classAverage };
+  }).filter(exam => exam.label);
+  return {
+    code: courseCode, branch, name: rest.replace(/^(?:\([^)]+\))?\s*[-–—]?\s*/, ""),
+    resultStatus: value("Durum"), average: value("Ort"), letterGrade: value("Not") || "--",
+    passStatus: "", exams,
+  };
 }
 
 export function parseGradesHtml(htmlText) {
   const { doc, semesters, selectedSemester, formState } = parseBasePage(htmlText);
+  const cards = doc.querySelectorAll(".ex-gc");
+  if (cards.length) {
+    const courses = Array.from(cards, parseGradeCard).filter(Boolean);
+    return { hasData: courses.length > 0, semesters, selectedSemester, formState, courses };
+  }
   const table = doc.querySelector("#grd_not_listesi");
 
   if (!table) {
@@ -355,7 +372,7 @@ export function parseEnrolledCoursesHtml(htmlText) {
 }
 
 function parseTable(table) {
-  const rows = Array.from(table.querySelectorAll(":scope > tbody > tr, :scope > tr"));
+  const rows = Array.from(table.querySelectorAll(":scope > thead > tr, :scope > tbody > tr, :scope > tr"));
   const knownHeaders = [
     "takvim adı", "ders kodu", "sınav adı", "toplam devamsızlık saati", "saat",
     "staj durumu", "başlangıç tarihi", "bitiş tarihi",
@@ -404,7 +421,7 @@ function parseTimeRange(value) {
 }
 
 function parseWeeklySchedule(table) {
-  const headers = Array.from(table.querySelectorAll("thead th"), (cell) => cleanText(cell.textContent));
+  const headers = Array.from(table.querySelectorAll("thead th, tbody > tr:first-child > th"), (cell) => cleanText(cell.textContent));
   const days = headers.slice(1).map((name) => ({ name, lessons: [] }));
   for (const row of table.querySelectorAll("tbody tr")) {
     const cells = Array.from(row.querySelectorAll(":scope > td"));
@@ -470,234 +487,56 @@ function isEmptyDepartmentSchedule(doc) {
 function toSiteUrl(value) {
   if (!value) return "";
   try {
-    const url = new URL(value, "https://samsun.edu.tr/");
-    const trusted = url.hostname === "samsun.edu.tr" || url.hostname.endsWith(".samsun.edu.tr");
-    return url.protocol === "https:" && trusted ? url.href : "";
+    const url = new URL(value, "https://beun.edu.tr/");
+    const trusted = url.hostname === "beun.edu.tr" || url.hostname.endsWith(".beun.edu.tr");
+    return url.protocol === "https:" && trusted && !url.username && !url.password && !url.port ? url.href : "";
   } catch {
     return "";
   }
 }
 
-// samsun.edu.tr ana sayfasındaki "Haberler" ve "Duyurular" bloklarını ayrıştırır.
 export function parseSiteHomeHtml(htmlText) {
   const doc = new DOMParser().parseFromString(htmlText, "text/html");
-  const readItems = (selector, read) => Array.from(doc.querySelectorAll(selector), (box) => {
-    const link = box.querySelector("a[href]");
-    return {
-      title: cleanText(box.querySelector(".title")?.textContent),
-      url: toSiteUrl(link?.getAttribute("href")),
-      ...read(box),
-    };
-  }).filter((item) => item.title && item.url);
-
-  return {
-    news: readItems(".haberler .boxs .box", (box) => ({
-      time: cleanText(box.querySelector(".time")?.textContent),
-      image: toSiteUrl(box.querySelector("img[data-src]")?.getAttribute("data-src")),
-    })),
-    announcements: readItems(".duyurular .boxs .box", (box) => ({
-      day: cleanText(box.querySelector(".date .day")?.textContent),
-      month: cleanText(box.querySelector(".date .month")?.textContent),
-    })),
-  };
-}
-
-// Duyuru sayfasının içerik alanını (metin, liste, tablo, bağlantılar) düz veri olarak çıkarır.
-// Sonuç DOM'a metin olarak basılır; sayfanın HTML'i doğrudan eklenmez.
-const ANNOUNCEMENT_BLOCK_TAGS = new Set(["P", "H1", "H2", "H3", "H4", "H5", "H6", "BLOCKQUOTE"]);
-const ANNOUNCEMENT_CONTAINER_TAGS = new Set(["DIV", "SECTION", "ARTICLE", "HEADER", "FOOTER", "FIGURE", "CENTER"]);
-const ANNOUNCEMENT_SKIP_CLASSES = ["breadcrumb", "news-title"];
-
-function readAnnouncementTable(table) {
-  const rows = Array.from(table.querySelectorAll("tr"), (tr) => ({
-    isHeader: Boolean(tr.querySelector("th")),
-    cells: Array.from(tr.children)
-      .filter((cell) => cell.tagName === "TD" || cell.tagName === "TH")
-      .map((cell) => cleanText(cell.textContent)),
-  })).filter((row) => row.cells.some(Boolean));
-  const hasHeader = rows.length > 0 && rows[0].isHeader;
-  return {
-    type: "table",
-    headers: hasHeader ? rows[0].cells : [],
-    rows: (hasHeader ? rows.slice(1) : rows).map((row) => row.cells),
-  };
-}
-
-function collectAnnouncementBlocks(node, blocks) {
-  let inline = "";
-  const flushInline = () => {
-    const text = cleanText(inline);
-    if (text) blocks.push({ type: "text", text, heading: false });
-    inline = "";
-  };
-
-  for (const child of node.childNodes) {
-    if (child.nodeType === Node.TEXT_NODE) {
-      inline += child.textContent;
-      continue;
+  function items(section, read) {
+    const found = new Map();
+    for (const link of doc.querySelectorAll("a[href]")) {
+      const url = toSiteUrl(link.getAttribute("href"));
+      if (!url.startsWith("https://beun.edu.tr/tr/" + section + "/") || found.has(url)) continue;
+      const item = read(link);
+      if (item.title) found.set(url, { url, ...item });
     }
-    if (child.nodeType !== Node.ELEMENT_NODE) continue;
-    const tag = child.tagName;
-    if (tag === "SCRIPT" || tag === "STYLE") continue;
-    if (ANNOUNCEMENT_SKIP_CLASSES.some((name) => child.classList.contains(name))) continue;
-
-    if (tag === "TABLE") {
-      flushInline();
-      blocks.push(readAnnouncementTable(child));
-    } else if (tag === "UL" || tag === "OL") {
-      flushInline();
-      const items = Array.from(child.children, (item) => cleanText(item.textContent)).filter(Boolean);
-      if (items.length) blocks.push({ type: "list", items });
-    } else if (ANNOUNCEMENT_BLOCK_TAGS.has(tag)) {
-      flushInline();
-      const text = cleanText(child.textContent);
-      if (text) blocks.push({ type: "text", text, heading: tag.startsWith("H") });
-    } else if (ANNOUNCEMENT_CONTAINER_TAGS.has(tag)) {
-      flushInline();
-      collectAnnouncementBlocks(child, blocks);
-    } else {
-      inline += child.textContent;
-    }
+    return [...found.values()];
   }
-  flushInline();
-}
-
-export function parseSiteAnnouncementHtml(htmlText) {
-  const doc = new DOMParser().parseFromString(htmlText, "text/html");
-  const root = doc.querySelector(".duyuru-section .section") || doc.querySelector(".duyuru-section");
-  if (!root) return { blocks: [], links: [] };
-
-  const blocks = [];
-  collectAnnouncementBlocks(root, blocks);
-
-  const links = [];
-  const seen = new Set();
-  for (const anchor of root.querySelectorAll("a[href]")) {
-    if (anchor.closest(ANNOUNCEMENT_SKIP_CLASSES.map((name) => `.${name}`).join(", "))) continue;
-    const url = toSiteUrl(anchor.getAttribute("href"));
-    if (!url || seen.has(url)) continue;
-    seen.add(url);
-    links.push({ label: cleanText(anchor.textContent) || url, url });
-  }
-  return { blocks, links: links.slice(0, 10) };
-}
-
-// Sınav takvimi her bölümün kendi sitesindeki duyurulardan okunur. Adres, bölüm adından seçilir.
-// Liste https://samsun.edu.tr/fakulteler/ sayfasındaki bölüm bağlantılarından hazırlandı.
-const DEPARTMENT_SITES = [
-  ["Yapay Zeka ve Veri Mühendisliği", "yapayzekamuhendisligi"],
-  ["Yazılım Mühendisliği", "yazilimmuhendisligi"],
-  ["Coğrafya", "cografya"],
-  ["Felsefe", "felsefe"],
-  ["İletişim Tasarımı ve Yönetimi", "iletisimtasarim"],
-  ["Mütercim ve Tercümanlık", "mutercim-tercumanlik"],
-  ["Psikoloji", "psikoloji"],
-  ["Sağlık Yönetimi", "saglikyonetimi"],
-  ["Sosyoloji", "sosyoloji"],
-  ["Tarih", "tarih"],
-  ["Türk Dili ve Edebiyatı", "tde"],
-  ["Mimarlık", "mimarlik"],
-  ["Biyomedikal Mühendisliği", "biyomedikalmuhendisligi"],
-  ["Elektrik Elektronik Mühendisliği", "elektrikelektronikmuhendisligi"],
-  ["Endüstri Mühendisliği", "endustrimuhendisligi"],
-  ["Makine Mühendisliği", "makinemuhendisligi"],
-  ["Temel Bilimler", "temelbilimler"],
-  ["İklim Bilimi ve Meteoroloji Mühendisliği", "meteoroloji"],
-  ["Uçak Bakım ve Onarım", "ucakbakimveonarim"],
-  ["Havacılık ve Uzay Mühendisliği", "hum"],
-  ["Denizcilik İşletmeleri Yönetimi", "denizcilikisletmeleri"],
-  ["Ekonomi ve Finans", "ekonomivefinans"],
-  ["Uluslararası Ticaret ve İşletmecilik", "uti"],
-  ["Siyaset Bilimi ve Kamu Yönetimi", "siyasetbilimi"],
-  ["Elektrik ve Enerji", "elektrikveenerji"],
-  ["İnşaat", "insaat"],
-  ["Mimarlık ve Şehir Planlama", "mimarlikvesehirplanlama"],
-  ["Motorlu Araçlar ve Ulaştırma Teknolojileri", "motorluaraclarveulustirmateknolojileri"],
-  ["Hava Trafik Kontrolü", "havatrafikkontrol"],
-  ["Havacılık Yönetimi", "havacilikyonetimi"],
-  ["Pilotaj", "pilotaj"],
-];
-
-// Harf büyüklüğü, Türkçe karakter ve noktalama farkını yok sayan karşılaştırma anahtarı.
-function foldText(value) {
-  return cleanText(value).toLocaleLowerCase("tr-TR").normalize("NFD").replace(/\p{M}/gu, "").replace(/ı/g, "i").replace(/[^a-z0-9]+/g, " ").trim();
-}
-
-// Bölüm adını (ör. "YAZILIM MÜHENDİSLİĞİ" ya da "Yazılım Mühendisliği (İngilizce)") bölüm sitesine eşler.
-// Birden fazla ad uyarsa en uzun olan seçilir ("Mimarlık ve Şehir Planlama", "Mimarlık"tan önce gelir).
-export function findDepartmentSite(departmentName) {
-  const folded = ` ${foldText(departmentName)} `;
-  let best = null;
-  for (const [name, host] of DEPARTMENT_SITES) {
-    const key = foldText(name);
-    if (folded.includes(` ${key} `) && (!best || key.length > best.length)) best = { name, host, length: key.length };
-  }
-  return best ? { name: best.name, origin: `https://${best.host}.samsun.edu.tr` } : null;
-}
-
-// Ana sayfadaki "Fakülte/BÖLÜM" etiketinden bölüm kısmını alır.
-export function parseStudentDepartment(htmlText) {
-  const doc = new DOMParser().parseFromString(htmlText, "text/html");
-  return cleanText(doc.getElementById("lblOgrenciFakulte")?.textContent.split("/").slice(1).join("/"));
-}
-
-// Bölüm sitesinin /k/duyurular/ sayfasındaki duyuruları (yeniden eskiye) okur.
-export function parseDepartmentAnnouncementsHtml(htmlText) {
-  const doc = new DOMParser().parseFromString(htmlText, "text/html");
-  return Array.from(doc.querySelectorAll(".duyuru .boxs .box"), (box) => ({
-    title: cleanText(box.querySelector(".title")?.textContent),
-    url: toSiteUrl(box.querySelector("a[href]")?.getAttribute("href")),
-    time: cleanText(box.querySelector(".time")?.textContent),
-  })).filter((item) => item.title && item.url);
-}
-
-// Tabloda sınıflar renkle ayrılır: sarı 1., turuncu 2., yeşil 3., mavi 4. sınıf.
-// Renk tam eşleşmek yerine ton açısına göre sınıflanır; böylece aynı rengin tonları da tanınır.
-function classYearFromFill(hex) {
-  if (!/^[0-9A-F]{6}$/.test(hex || "")) return 0;
-  const [r, g, b] = [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
-  const max = Math.max(r, g, b);
-  const min = Math.min(r, g, b);
-  if (max - min < 0.25) return 0;
-  let hue;
-  if (max === r) hue = ((g - b) / (max - min)) * 60;
-  else if (max === g) hue = (2 + (b - r) / (max - min)) * 60;
-  else hue = (4 + (r - g) / (max - min)) * 60;
-  hue = (hue + 360) % 360;
-  if (hue >= 52 && hue < 70) return 1;
-  if (hue >= 30 && hue < 52) return 2;
-  if (hue >= 80 && hue < 160) return 3;
-  if (hue >= 170 && hue < 220) return 4;
-  return 0;
-}
-
-// readXlsxRows çıktısından, verilen sınıfın sınavlarını tarih sırasıyla çıkarır.
-export function parseExamTableRows(rows, classYear) {
-  const headerIndex = rows.findIndex((row) => row.cells.some((cell) => foldText(cell) === "dersin kodu"));
-  if (headerIndex < 0) return { found: false, exams: [], title: "" };
-  const column = (...names) => rows[headerIndex].cells.findIndex((cell) => names.some((name) => foldText(cell).startsWith(name)));
-  const index = {
-    code: column("dersin kodu"), name: column("dersin adi"), room: column("derslik"), instructor: column("ogretim uyesi"),
-    type: column("sinav tipi"), date: column("sinav tarihi"), time: column("saati"), duration: column("suresi"), proctors: column("gozetmen"),
+  return {
+    news: items("news", link => ({
+      title: cleanText(link.querySelector("h3")?.textContent || link.querySelector("img")?.alt),
+      image: toSiteUrl(link.querySelector("img")?.getAttribute("src")),
+      time: cleanText(link.querySelector("time")?.textContent),
+    })),
+    announcements: items("announcements", link => {
+      const [day, month] = link.querySelectorAll("span");
+      return { title: cleanText(link.querySelector("p, h3")?.textContent),
+        day: cleanText(day?.textContent), month: cleanText(month?.textContent) };
+    }),
   };
-  const title = rows.slice(0, headerIndex).map((row) => row.cells.find(Boolean)).find(Boolean) || "";
-  const read = (cells, key) => (index[key] >= 0 ? cleanText(cells[index[key]]) : "");
+}
 
-  const exams = rows.slice(headerIndex + 1)
-    .filter((row) => classYearFromFill(row.fill) === Number(classYear) && read(row.cells, "name"))
-    .map((row) => ({
-      code: read(row.cells, "code"),
-      name: read(row.cells, "name"),
-      room: read(row.cells, "room"),
-      instructor: read(row.cells, "instructor"),
-      type: read(row.cells, "type"),
-      date: /^\d{4}-\d{2}-\d{2}$/.test(read(row.cells, "date")) ? read(row.cells, "date") : "",
-      time: read(row.cells, "time"),
-      duration: read(row.cells, "duration"),
-      proctors: read(row.cells, "proctors"),
-    }));
-  exams.sort((a, b) => `${a.date || "9"} ${a.time}`.localeCompare(`${b.date || "9"} ${b.time}`));
-  return { found: true, exams, title: cleanText(title) };
+// Devamsızlık ve staj kayıtları tablo yerine Bootstrap satırlarıyla geliyor.
+function parseRepeater(panel) {
+  const cells = row => Array.from(row?.children || [], cell => cleanText(cell.textContent));
+  const headers = cells(panel.querySelector(".rpt-row-header"));
+  const rows = Array.from(panel.querySelectorAll(".rpt-row"), cells).filter(row => row.length > 1);
+  return { title: "", headers, rows };
+}
+
+function parseExamGroup(group) {
+  const title = cleanText(group.querySelector(".exam-course-code")?.textContent);
+  const headers = Array.from(group.querySelectorAll("th"), th => cleanText(th.textContent));
+  const start = headers[0] ? 0 : 1;
+  const rows = Array.from(group.querySelectorAll("tr.exam-group-item"), row =>
+    Array.from(row.cells, cell => cleanText(cell.textContent)).slice(start)
+  ).filter(row => row.some(Boolean));
+  return { title, headers: headers.slice(start), rows };
 }
 
 // Ders satırlarını sayar; toplam ve tek hücreli açıklama satırları ders değildir.
@@ -729,10 +568,17 @@ export function parsePortalPage(htmlText, kind) {
       if (value) profile.push({ label, value });
     }
   } else if (kind === "schedule") {
-    const table = doc.querySelector(".pivot-grid");
+    const table = doc.querySelector(".pivot-grid, .tt-pivot-frame table");
     if (table) scheduleDays = parseWeeklySchedule(table);
   } else if (kind === "departmentSchedule") {
-    scheduleDays = parseDepartmentSchedule(doc);
+    const pivot = doc.querySelector("#grdPivot");
+    scheduleDays = pivot?.querySelector("th") ? parseWeeklySchedule(pivot) : parseDepartmentSchedule(doc);
+  } else if (kind === "exams") {
+    tables = Array.from(doc.querySelectorAll(".exam-group-container"), parseExamGroup)
+      .filter(table => table.rows.length);
+  } else if (["attendance", "internship"].includes(kind) && doc.querySelector(".rpt-row-header")) {
+    tables = Array.from(doc.querySelectorAll(".rpt-panel"), parseRepeater).filter(table => table.rows.length);
+    courseCount = tables.reduce((count, table) => count + table.rows.length, 0);
   } else if (kind === "internship") {
     tables = Array.from(doc.querySelectorAll("table"))
       .map((table) => ({ title: "", ...parseTable(table) }))
@@ -794,7 +640,10 @@ export function parsePortalPage(htmlText, kind) {
     // Bölüm programı sayfası program seçicisinden tanınır; başka bir seçim kutusu yeterli değildir.
     isDepartmentPage: kind === "departmentSchedule" && Boolean(doc.querySelector("select#cmbProgram")),
     // Geçerli ama derssiz sayfa; içerik bulunamadı uyarısı gösterilmez.
-    isEmpty: kind === "departmentSchedule" && isEmptyDepartmentSchedule(doc),
+    isEmpty: (kind === "departmentSchedule" && isEmptyDepartmentSchedule(doc))
+      || (kind === "schedule" && Boolean(doc.querySelector(".tt-pivot-frame")))
+      || (kind === "exams" && Boolean(doc.querySelector("#cmbSinavTipi")))
+      || (kind === "attendance" && Boolean(doc.querySelector(".rpt-row-header"))),
     formState,
     semesters,
     selectedSemester,

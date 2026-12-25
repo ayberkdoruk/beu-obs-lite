@@ -2,11 +2,11 @@
 body {
   --page: #f0f3f6;
   --surface: #ffffff;
-  --navy: #12355b;
+  --navy: #003467;
   --navy-hover: #0c2845;
   --accent: #17599c;
   --accent-soft: #dde8f3;
-  --card: #12355b;
+  --card: #003467;
 
   --slate-50: #f5f7f9;
   --slate-100: #e9edf1;
@@ -80,6 +80,9 @@ body[data-theme="dark"] {
 .tone-sky { background: var(--sky-bg); color: var(--sky); }
 .tone-violet { background: var(--violet-bg); color: var(--violet); }
 .tone-neutral { background: var(--slate-100); color: var(--slate-600); }
+
+/* Bileşenlerin display kuralı oturum durumunu geçersiz kılmasın. */
+.btn.hidden, .field.hidden, .loading.hidden { display: none; }
 
 /* Ortak parçalar */
 .display { font-weight: 650; font-stretch: 112%; letter-spacing: -0.012em; text-wrap: balance; }
@@ -155,13 +158,13 @@ body:not([data-theme="dark"]) .theme-sun, body[data-theme="dark"] .theme-moon { 
   .lang-btn { min-width: 1.875rem; }
 }
 
-/* Samsun kıyısı: giriş ekranının ve öğrenci kartının deseni */
+/* Zonguldak kıyısı: giriş ekranının ve öğrenci kartının deseni */
 .coast { position: relative; isolation: isolate; overflow: hidden; background-color: var(--card); color: #fff; }
 .coast::before { content: ""; position: absolute; inset: 0; z-index: -1; background: url("coast.svg") center / cover no-repeat; }
 
-/* Kartta yalnızca açık deniz çizgileri görünür ve metnin arkasında silinir. */
+/* Kartta zemin, yazıların arkasında koyulaşır. */
 .student-card::before {
-  background-position: center 12%;
+  background-position: center 8%;
   -webkit-mask-image: linear-gradient(to right, transparent 30%, #000 75%); mask-image: linear-gradient(to right, transparent 30%, #000 75%);
 }
 
@@ -171,6 +174,10 @@ body:not([data-theme="dark"]) .theme-sun, body[data-theme="dark"] .theme-moon { 
 .session-checking #login-section { display: none; }
 
 /* Giriş */
+@media (max-width: 1023px) {
+  .login-intro::before { background-position: center 73%; }
+  .login-intro::after { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(110deg, #042646ed, #04264640); }
+}
 .login-layout { display: grid; min-height: calc(100dvh - 3.5rem - 1px); grid-template-rows: auto 1fr; }
 .login-intro { display: flex; flex-direction: column; justify-content: space-between; gap: 1.5rem; min-height: 12rem; padding: 1.25rem 1rem 0.9rem; }
 .login-notes { font-size: 0.75rem; line-height: 1.5; color: rgb(255 255 255 / 0.9); }
@@ -228,7 +235,7 @@ body:not([data-theme="dark"]) .theme-sun, body[data-theme="dark"] .theme-moon { 
   .nav-item:hover { background-color: var(--slate-100); }
   .nav-icon { width: 1.2rem; height: 1.2rem; color: var(--slate-500); }
   .nav-title { font-size: 0.9rem; font-weight: 500; color: var(--slate-700); }
-  .nav-desc, .nav-chevron { display: none; }
+  .nav-desc, .nav-chevron, #back-to-categories-btn { display: none; }
   .nav-item[aria-current="page"] { background-color: var(--accent-soft); }
   .nav-item[aria-current="page"] .nav-title { font-weight: 600; color: var(--slate-900); }
   .nav-item[aria-current="page"] .nav-icon { color: var(--accent); }

@@ -3,26 +3,20 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SAMÜ OBS Lite</title>
+  <meta name="referrer" content="no-referrer" />
+  <title>BEÜ OBS Lite</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2312355b'/%3E%3Cpath d='M32 15l19 8-19 8-19-8 19-8z' fill='%23ffffff'/%3E%3Cpath d='M22 30v9c0 3 4.5 6 10 6s10-3 10-6v-9' fill='none' stroke='%23ffffff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M51 23v9' stroke='%23ffffff' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..700&display=swap" rel="stylesheet" />
+  <link href="./utilities.css" rel="stylesheet" />
   <link href="./style.css" rel="stylesheet" />
   <script>
     // Açık oturum varsa giriş ekranı hiç çizilmez; oturum doğrulanınca app.js bu sınıfı kaldırır.
     if (sessionStorage.getItem("obs_cookies") && sessionStorage.getItem("obs_authenticated") === "1") document.documentElement.classList.add("session-checking");
   </script>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script>
-    // Gri tonlar style.css'teki tema değişkenlerinden gelir; koyu temada ayrıca ezilmeleri gerekmez.
-    tailwind.config = { theme: { extend: { colors: { slate: Object.fromEntries([50, 100, 200, 300, 400, 500, 600, 700, 800, 900].map((n) => [n, `var(--slate-${n})`])) } } } };
-  </script>
 </head>
 <body class="min-h-screen">
   <header class="app-header">
     <div class="mx-auto flex h-14 w-full max-w-[84rem] items-center justify-between gap-3 px-4 sm:px-6">
-      <h1 class="display whitespace-nowrap text-lg text-slate-900">SAMÜ OBS Lite</h1>
+      <h1 class="display whitespace-nowrap text-lg text-slate-900">BEÜ OBS Lite</h1>
       <div class="-mr-2.5 flex items-center gap-1.5 sm:gap-2">
         <div role="group" data-i18n-label="Dil seçimi" class="lang-switch">
           <button type="button" data-lang="tr" aria-pressed="true" class="lang-btn is-active">TR</button>
@@ -48,7 +42,7 @@
     <section id="login-section">
       <div class="login-layout">
         <div class="coast login-intro">
-          <p class="display" data-i18n>Samsun Üniversitesi OBS için açık kaynaklı, sade bir alternatif.</p>
+          <p class="display" data-i18n>Zonguldak Bülent Ecevit Üniversitesi için sade bir OBS arayüzü.</p>
           <div class="login-notes">
             <p data-i18n>Üniversitenin resmî sitesi değildir.</p>
           </div>
@@ -61,14 +55,14 @@
 
             <div id="login-error" role="alert" class="notice tone-red mt-5 hidden"></div>
 
-            <form id="login-form" class="mt-7 space-y-5">
+            <form id="login-form" method="post" class="mt-7 space-y-5">
               <div>
                 <label for="username" class="field-label" data-i18n>Öğrenci numarası</label>
-                <input id="username" name="username" type="text" required autocomplete="username" inputmode="numeric" class="field mt-1.5" />
+                <input id="username" name="username" type="text" maxlength="50" required autocomplete="username" inputmode="numeric" class="field mt-1.5" />
               </div>
               <div>
                 <label for="password" class="field-label" data-i18n>Şifre</label>
-                <input id="password" name="password" type="password" required autocomplete="current-password" class="field mt-1.5" />
+                <input id="password" name="password" type="password" maxlength="25" required autocomplete="current-password" class="field mt-1.5" />
               </div>
               <div>
                 <label for="captcha-code" class="field-label" data-i18n>Güvenlik sorusu</label>
@@ -81,10 +75,11 @@
                   <input id="captcha-code" name="captchaCode" type="text" inputmode="numeric" maxlength="3" required aria-describedby="captcha-hint" data-i18n-placeholder="Sonuç" placeholder="Sonuç" autocomplete="off" class="field min-w-0 flex-1" />
                 </div>
               </div>
-              <button id="login-submit-btn" type="submit" data-i18n class="btn btn-primary w-full">Giriş Yap</button>
+              <button id="login-submit-btn" disabled type="submit" data-i18n class="btn btn-primary w-full">Giriş Yap</button>
             </form>
 
             <p class="mt-6 text-sm leading-relaxed text-slate-500" data-i18n>Şifren tarayıcıda saklanmaz. Bilgiler yalnızca OBS'ye iletilir, oturum sekme kapanınca silinir.</p>
+            <a class="link mt-3 inline-block text-sm" href="https://obs.beun.edu.tr/oibs/std/login.aspx" target="_blank" rel="noopener noreferrer" data-i18n>Resmî OBS ve e-Devlet girişi ↗</a>
           </div>
         </div>
       </div>
@@ -229,14 +224,14 @@
           <section aria-labelledby="site-announcements-title" class="min-w-0">
             <div class="mb-2.5 flex items-baseline justify-between gap-3">
               <h3 id="site-announcements-title" class="text-base font-semibold text-slate-900" data-i18n>Duyurular</h3>
-              <a href="https://samsun.edu.tr/k/duyurular/" target="_blank" rel="noopener noreferrer" class="link text-sm" data-i18n>Tümünü gör</a>
+              <a href="https://beun.edu.tr/tr/announcements" target="_blank" rel="noopener noreferrer" class="link text-sm" data-i18n>Tümünü gör</a>
             </div>
             <ul id="site-announcements-list" class="surface divide-y divide-slate-200" aria-live="polite"></ul>
           </section>
           <section aria-labelledby="site-news-title" class="min-w-0">
             <div class="mb-2.5 flex items-baseline justify-between gap-3">
               <h3 id="site-news-title" class="text-base font-semibold text-slate-900" data-i18n>Haberler</h3>
-              <a href="https://samsun.edu.tr/k/haberler/" target="_blank" rel="noopener noreferrer" class="link text-sm" data-i18n>Tümünü gör</a>
+              <a href="https://beun.edu.tr/tr/news" target="_blank" rel="noopener noreferrer" class="link text-sm" data-i18n>Tümünü gör</a>
             </div>
             <ul id="site-news-list" class="surface divide-y divide-slate-200" aria-live="polite"></ul>
           </section>

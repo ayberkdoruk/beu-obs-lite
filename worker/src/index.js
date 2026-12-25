@@ -2,29 +2,11 @@
 // önbelleğe almaz. Gövde yalnızca yönlendirme takibi için bellekte tutulur ve
 // istek bitince serbest bırakılır. Hata yanıtları gövde içeriğini yansıtmaz.
 // Observability kapalıdır (wrangler.toml).
-const TARGET_ORIGIN = "https://obs.samsun.edu.tr";
+const TARGET_ORIGIN = "https://obs.beun.edu.tr";
 const MAX_REDIRECTS = 5;
-// Haber ve duyurular için üniversite ana sayfası ile duyuru sayfaları okunur.
-// Duyuru sayfaları yalnızca samsun.edu.tr alanındaki https adreslerinden seçilir.
 const SITE_HOME_PATH = "/__site/home";
-const SITE_HOME_URL = "https://samsun.edu.tr/";
-const SITE_ANNOUNCEMENT_PATH = "/__site/announcement";
-const SITE_FILE_PATH = "/__site/file";
-const MAX_SITE_REDIRECTS = 3;
-const MAX_SITE_FILE_BYTES = 5 * 1024 * 1024;
-
-const ALLOWED_METHODS = new Set(["GET", "POST", "OPTIONS"]);
-
-function buildCorsHeaders() {
-  return {
-    "Access-Control-Allow-Origin": "*",
-    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, X-OBS-Cookie, X-OBS-Referer",
-    "Access-Control-Expose-Headers":
-      "X-OBS-Set-Cookie, X-OBS-Final-Url, X-OBS-Status",
-    "Access-Control-Max-Age": "86400",
-  };
-}
+const SITE_HOME_URL = "https://beun.edu.tr/";
+const ALLOWED_METHODS = new Set(["GET", "POST"]);
 
 function parseCookieHeader(cookieStr) {
   const jar = new Map();
@@ -76,86 +58,31 @@ function sanitizeReferer(rawReferer) {
   return `${TARGET_ORIGIN}/oibs/std/login.aspx`;
 }
 
-// Yalnızca üniversitenin https adresleri (samsun.edu.tr ve alt alan adları) kabul edilir.
-function toAllowedSiteUrl(rawUrl) {
-  if (!rawUrl) return null;
-  let target;
-  try {
-    target = new URL(rawUrl);
-  } catch {
-    return null;
-  }
-  const trusted = target.hostname === "samsun.edu.tr" || target.hostname.endsWith(".samsun.edu.tr");
-  // OBS'nin kendisi bu yoldan okunmaz; kendi Worker yolu vardır.
-  if (target.hostname === "obs.samsun.edu.tr") return null;
-  if (target.protocol !== "https:" || !trusted || target.username || target.password) return null;
-  return target.toString();
-}
-
-// İstemciden gelen çerez, başlık veya parametre iletilmez; yalnızca herkese açık sayfa okunur.
-async function fetchSitePage(siteUrl, corsHeaders, { file = false } = {}) {
-  try {
-    // Duyuru adresleri çoğunlukla alt alan adına yönlenir (ör. sks.samsun.edu.tr).
-    // Her yönlendirme aynı kurala göre yeniden doğrulanır.
-    let currentUrl = siteUrl;
-    let upstream = null;
-    for (let hop = 0; hop <= MAX_SITE_REDIRECTS; hop += 1) {
-      upstream = await fetch(currentUrl, {
-        headers: { Accept: file ? "*/*" : "text/html", "Accept-Language": "tr-TR,tr;q=0.9" },
-        redirect: "manual",
-      });
-      const location = upstream.headers.get("Location");
-      if (upstream.status < 300 || upstream.status >= 400 || !location) break;
-      const next = toAllowedSiteUrl(new URL(location, currentUrl).toString());
-      if (!next) {
-        return new Response("Blocked external redirect", { status: 502, headers: corsHeaders });
-      }
-      currentUrl = next;
-    }
-    if (upstream.status !== 200) {
-      return new Response("Site unavailable", { status: 502, headers: corsHeaders });
-    }
-    if (file) {
-      // Yalnızca küçük Excel tabloları iletilir; başka dosya türleri ve büyük dosyalar reddedilir.
-      const path = new URL(currentUrl).pathname.toLowerCase();
-      const declared = Number(upstream.headers.get("Content-Length") || 0);
-      if (!/\.xlsx$/.test(path) || declared > MAX_SITE_FILE_BYTES) {
-        return new Response("Unsupported file", { status: 415, headers: corsHeaders });
-      }
-      const data = await upstream.arrayBuffer();
-      if (data.byteLength > MAX_SITE_FILE_BYTES) {
-        return new Response("File too large", { status: 413, headers: corsHeaders });
-      }
-      return new Response(data, {
-        status: 200,
-        headers: { ...corsHeaders, "Content-Type": "application/octet-stream", "Cache-Control": "no-store" },
-      });
-    }
-    return new Response(upstream.body, {
-      status: 200,
-      headers: { ...corsHeaders, "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
-    });
-  } catch {
-    return new Response("Site unavailable", { status: 502, headers: corsHeaders });
-  }
+// Yalnızca sabit ana sayfa. OBS oturumu bu isteğe eklenmez.
+async function fetchSitePage() {
+  const response = await fetch(SITE_HOME_URL, {
+    headers: { Accept: "text/html", "Accept-Language": "tr-TR" },
+    redirect: "error",
+  });
+  if (!response.ok) return new Response("Site unavailable", { status: 502 });
+  return new Response(response.body, {
+    headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
+  });
 }
 
 export default {
   async fetch(request) {
-    const corsHeaders = buildCorsHeaders();
-
-    if (request.method === "OPTIONS") {
-      return new Response(null, { status: 204, headers: corsHeaders });
+    const reqUrl = new URL(request.url);
+    const origin = request.headers.get("Origin");
+    if ((origin && origin !== reqUrl.origin) || (request.method === "POST" && !origin)) {
+      return new Response("Forbidden", { status: 403 });
     }
 
     if (!ALLOWED_METHODS.has(request.method)) {
       return new Response("Method Not Allowed", {
         status: 405,
-        headers: corsHeaders,
       });
     }
-
-    const reqUrl = new URL(request.url);
 
     if (reqUrl.pathname === "/__health") {
       return new Response(
@@ -163,7 +90,6 @@ export default {
         {
           status: 200,
           headers: {
-            ...corsHeaders,
             "Content-Type": "application/json; charset=utf-8",
             "Cache-Control": "no-store",
           },
@@ -173,36 +99,17 @@ export default {
 
     if (reqUrl.pathname === SITE_HOME_PATH) {
       if (request.method !== "GET") {
-        return new Response("Method Not Allowed", { status: 405, headers: corsHeaders });
+        return new Response("Method Not Allowed", { status: 405 });
       }
-      return fetchSitePage(SITE_HOME_URL, corsHeaders);
+      return fetchSitePage();
     }
 
-    if (reqUrl.pathname === SITE_ANNOUNCEMENT_PATH) {
-      if (request.method !== "GET") {
-        return new Response("Method Not Allowed", { status: 405, headers: corsHeaders });
-      }
-      const siteUrl = toAllowedSiteUrl(reqUrl.searchParams.get("url"));
-      if (!siteUrl) {
-        return new Response("Forbidden target", { status: 403, headers: corsHeaders });
-      }
-      return fetchSitePage(siteUrl, corsHeaders);
+    if (!reqUrl.pathname.startsWith("/oibs/") || !request.headers.has("X-OBS-Referer")) {
+      return new Response("Not found", { status: 404 });
     }
-
-    if (reqUrl.pathname === SITE_FILE_PATH) {
-      if (request.method !== "GET") {
-        return new Response("Method Not Allowed", { status: 405, headers: corsHeaders });
-      }
-      const fileUrl = toAllowedSiteUrl(reqUrl.searchParams.get("url"));
-      if (!fileUrl) {
-        return new Response("Forbidden target", { status: 403, headers: corsHeaders });
-      }
-      return fetchSitePage(fileUrl, corsHeaders, { file: true });
-    }
-
     let currentUrl = new URL(reqUrl.pathname + reqUrl.search, TARGET_ORIGIN);
     if (currentUrl.origin !== TARGET_ORIGIN) {
-      return new Response("Forbidden target", { status: 403, headers: corsHeaders });
+      return new Response("Forbidden target", { status: 403 });
     }
 
     const cookieJar = parseCookieHeader(request.headers.get("X-OBS-Cookie"));
@@ -261,7 +168,6 @@ export default {
       if (nextUrl.origin !== TARGET_ORIGIN) {
         return new Response("Blocked external redirect", {
           status: 502,
-          headers: corsHeaders,
         });
       }
 
@@ -272,7 +178,7 @@ export default {
       }
     }
 
-    const responseHeaders = new Headers(corsHeaders);
+    const responseHeaders = new Headers();
     const upstreamType = upstreamRes.headers.get("Content-Type");
     if (upstreamType) {
       responseHeaders.set("Content-Type", upstreamType);

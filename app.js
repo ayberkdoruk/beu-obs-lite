@@ -1,20 +1,15 @@
-import { parseEnrolledCoursesHtml, parseGradesHtml, parseGradeStatsLink, parseGradeStatsHtml, examKey, parsePortalPage, parseSiteAnnouncementHtml, parseSiteHomeHtml, parseStudentOverviewHtml, parseStudentFaculty, parseStudentDepartment, parseStudentClassYear, expandFacultyName, findDepartmentSite, parseDepartmentAnnouncementsHtml, parseExamTableRows } from "./parser.js";
-import { readXlsxRows } from "./xlsx.js";
+import { parseEnrolledCoursesHtml, parseGradesHtml, parseGradeStatsLink, parseGradeStatsHtml, examKey, parsePortalPage, parseSiteHomeHtml, parseStudentOverviewHtml, parseStudentFaculty, parseStudentClassYear } from "./parser.js";
 import { getPref, setPref } from "./prefs.js";
 import { applyStaticTranslations, getLang, setLang, t } from "./i18n.js";
 
-// Yerelde açıldığında (npx wrangler dev --port 8799) yerel Worker kullanılır.
-const WORKER_BASE_URL = ["localhost", "127.0.0.1"].includes(location.hostname)
-  ? "http://127.0.0.1:8799"
-  : "https://samu-obs-lite-proxy.berkevnl.workers.dev";
-const OBS_ORIGIN = "https://obs.samsun.edu.tr";
+// Uygulama ve iletici aynı yerel sunucuda çalışır.
+const WORKER_BASE_URL = location.origin;
+const OBS_ORIGIN = "https://obs.beun.edu.tr";
 const LOGIN_PATH = "/oibs/std/login.aspx";
 const INDEX_PATH = "/oibs/std/index.aspx";
 const GENERAL_INFO_PATH = "/oibs/std/ogr_genel_bilgiler.aspx";
 const CAPTCHA_PATH = "/oibs/captcha/CaptchaImg.aspx";
 const SITE_HOME_PATH = "/__site/home";
-const SITE_ANNOUNCEMENT_PATH = "/__site/announcement";
-const SITE_FILE_PATH = "/__site/file";
 const SITE_ITEM_LIMIT = 5;
 const TRANSCRIPT_LABEL = "Transkript"; // OBS menüsündeki bağlantı adı
 
@@ -25,7 +20,7 @@ const STORAGE_KEYS = {
   authenticated: "obs_authenticated",
 };
 const PREF_KEYS = {
-  theme: "samu_theme",
+  theme: "beu_theme",
 };
 
 const els = {
@@ -92,7 +87,6 @@ const classAverageCache = new Map(); // Yalnızca bellekte tutulur, çıkışta 
 let classAverageQueue = Promise.resolve();
 let categoryRequest = 0; // Sayfa veya dönem değişince eski isteğin yanıtı yok sayılır.
 let overviewPending = Promise.resolve();
-let studentPlacementPending = null; // Sınav takvimi, bölüm ve sınıf okunana kadar bu isteği bekler.
 
 function getStoredCookies() {
   return sessionStorage.getItem(STORAGE_KEYS.cookies) || "";
@@ -190,36 +184,13 @@ async function loadStudentPlacement(homeHtml) {
     const { link } = await findMenuLink("Genel Bilgiler");
     return link ? parseStudentClassYear(await fetchPage(link.path)) : "";
   };
-  const readAdvisor = async () => parsePortalPage(await fetchPage(CATEGORIES.advisor.path), "advisor");
-  const readFaculty = async (advisorPending) => {
-    const shortName = parseStudentFaculty(homeHtml);
-    if (!shortName) return "";
-    // Tam ad danışman sayfasından okunur; kısaltmayla uyuşmazsa kısaltma gösterilir.
-    const advisor = await advisorPending;
-    return expandFacultyName(shortName, advisor.profile.find((field) => field.label === "Fakülte")?.value);
-  };
-  // Bölüm adı danışman sayfasındaki "Bölüm" alanından, yoksa ana sayfadaki "Fakülte/BÖLÜM" etiketinden alınır.
-  const readDepartment = async (advisorPending) => {
-    const advisor = await advisorPending;
-    return advisor.profile.find((field) => field.label === "Bölüm")?.value || parseStudentDepartment(homeHtml);
-  };
-  const advisorPending = readAdvisor();
-  const [classYear, faculty, department] = await Promise.allSettled([readClassYear(), readFaculty(advisorPending), readDepartment(advisorPending)]);
-  return {
-    classYear: classYear.value || "",
-    faculty: faculty.value || parseStudentFaculty(homeHtml),
-    department: department.value || parseStudentDepartment(homeHtml),
-  };
+  const classYear = await readClassYear().catch(() => "");
+  return { classYear, faculty: parseStudentFaculty(homeHtml) };
 }
 
 async function loadDashboardOverview(homeHtml = dashboardHomeHtml) {
   overviewLoading = true;
   renderOverview();
-  const placementPending = loadStudentPlacement(homeHtml);
-  studentPlacementPending = placementPending;
-  const matchesStudentOverview = ({ label, path }) =>
-    /agno|gano|transkript|öğrenci[_\s-]?bilgi|ogrenci[_\s-]?bilgi|kişisel bilgi|öğrenim bilgi|akademik bilgi|özlük|profil/.test(`${label} ${path}`.toLocaleLowerCase("tr-TR"));
-  const isKnownCategory = ({ path }) => Object.values(CATEGORIES).some((category) => category.path === path);
   const homeTargets = homeHtml ? extractNavigationTargets(parseHtml(homeHtml), INDEX_PATH) : [];
   const frameTargets = homeTargets.filter(({ label }) => label.startsWith("iframe:")).slice(0, 3);
   const frameResults = await Promise.allSettled(frameTargets.map(({ path }) =>
@@ -228,16 +199,10 @@ async function loadDashboardOverview(homeHtml = dashboardHomeHtml) {
   const framePages = frameResults
     .filter((result) => result.status === "fulfilled" && !isLoginPage(parseHtml(result.value.html), result.value.finalUrl))
     .map((result) => result.value);
-  const nestedTargets = framePages.flatMap(({ html, finalUrl }) => extractNavigationTargets(parseHtml(html), finalUrl));
-  const targets = [...homeTargets, ...nestedTargets]
-    // Transkript bağlantısı her açılışta belge ürettiği için özet taramasına alınmaz.
-    .filter((target) => matchesStudentOverview(target) && !isKnownCategory(target) && target.label !== TRANSCRIPT_LABEL)
-    .filter((target, index, all) => all.findIndex((candidate) => candidate.path === target.path) === index)
-    .slice(0, 4);
+  const placementPending = loadStudentPlacement(homeHtml);
   const requests = await Promise.allSettled([
     obsFetch(CATEGORIES.grades.path, { method: "GET", refererPath: INDEX_PATH }).then(async (result) => ({ ...result, html: await result.response.text() })),
     obsFetch(CATEGORIES.enrolled.path, { method: "GET", refererPath: INDEX_PATH }).then(async (result) => ({ ...result, html: await result.response.text() })),
-    ...targets.map(({ path }) => obsFetch(path, { method: "GET", refererPath: INDEX_PATH }).then(async (result) => ({ ...result, html: await result.response.text() }))),
   ]);
   const gradeResult = requests[0].status === "fulfilled" ? requests[0].value : null;
   const enrolledResult = requests[1].status === "fulfilled" ? requests[1].value : null;
@@ -249,25 +214,23 @@ async function loadDashboardOverview(homeHtml = dashboardHomeHtml) {
     : null;
   const gradeOverview = gradeResult && gradePage ? parseStudentOverviewHtml(gradeResult.html) : {};
   const enrolledOverview = enrolledResult && enrolledPage ? parseStudentOverviewHtml(enrolledResult.html) : {};
-  const extraOverviews = [
-    ...framePages.map(({ html }) => parseStudentOverviewHtml(html)),
-    ...requests.slice(2)
-    .filter((result) => result.status === "fulfilled" && !isLoginPage(parseHtml(result.value.html), result.value.finalUrl))
-    .map((result) => parseStudentOverviewHtml(result.value.html)),
-  ];
+  const extraOverviews = framePages.map(({ html }) => parseStudentOverviewHtml(html));
   const extraValue = (key) => extraOverviews.map((overview) => overview[key]).find(Boolean) || "";
 
   const placement = await placementPending;
+  if (homeHtml !== dashboardHomeHtml || sessionStorage.getItem(STORAGE_KEYS.authenticated) !== "1") return;
   dashboardOverview = {
     ...dashboardOverview,
     ...placement,
-    agno: gradeOverview.agno || enrolledOverview.agno || extraValue("agno") || dashboardOverview.agno,
-    registrationDate: gradeOverview.registrationDate || enrolledOverview.registrationDate || extraValue("registrationDate") || dashboardOverview.registrationDate,
+    studentNumber: dashboardOverview.studentNumber || extraValue("studentNumber"),
+    faculty: extraValue("faculty") || placement.faculty,
+    agno: extraValue("agno") || gradeOverview.agno || enrolledOverview.agno || dashboardOverview.agno,
+    registrationDate: extraValue("registrationDate") || gradeOverview.registrationDate || enrolledOverview.registrationDate || dashboardOverview.registrationDate,
     activeTerm: (gradePage?.semesters.find((semester) => semester.value === gradePage.selectedSemester)?.label)
       || (enrolledPage?.semesters.find((semester) => semester.value === enrolledPage.selectedSemester)?.label)
       || gradeOverview.activeTerm || enrolledOverview.activeTerm || extraValue("activeTerm") || dashboardOverview.activeTerm,
-    learningInfo: gradeOverview.learningInfo || enrolledOverview.learningInfo
-      || enrolledPage?.courses.find((course) => course.program)?.program || extraValue("learningInfo") || dashboardOverview.learningInfo,
+    learningInfo: extraValue("learningInfo") || gradeOverview.learningInfo || enrolledOverview.learningInfo
+      || enrolledPage?.courses.find((course) => course.program)?.program || dashboardOverview.learningInfo,
   };
   overviewLoading = false;
   renderOverview();
@@ -343,7 +306,7 @@ function renderSiteFeed() {
     if (siteFeed.status === "loading") {
       list.replaceChildren(createSiteMessage(t("Yükleniyor…")));
     } else if (!items.length) {
-      list.replaceChildren(createSiteMessage(t(siteFeed.status === "error" ? "samsun.edu.tr içeriği alınamadı." : "Gösterilecek içerik bulunamadı.")));
+      list.replaceChildren(createSiteMessage(t(siteFeed.status === "error" ? "beun.edu.tr içeriği alınamadı." : "Gösterilecek içerik bulunamadı.")));
     } else {
       list.replaceChildren(...items.slice(0, SITE_ITEM_LIMIT).map(build));
     }
@@ -378,7 +341,10 @@ function setStoredCookies(cookieStr) {
   }
 }
 
+let sessionGeneration = 0;
 function clearSession() {
+  sessionGeneration += 1;
+  els.loginForm.reset();
   if (history.state) history.replaceState(null, "");
   sessionStorage.removeItem(STORAGE_KEYS.cookies);
   sessionStorage.removeItem(STORAGE_KEYS.authenticated);
@@ -390,7 +356,6 @@ function clearSession() {
   dashboardOverview = {};
   overviewLoading = false;
   siteFeedRequest += 1;
-  studentPlacementPending = null;
   overviewPending = Promise.resolve();
   categoryRequest += 1;
   classAverageCache.clear();
@@ -430,7 +395,7 @@ function clearStatus() {
 }
 
 function setLoginLoading(isLoading) {
-  els.loginSubmitBtn.disabled = isLoading;
+  els.loginSubmitBtn.disabled = isLoading || !captchaObjectUrl;
   els.loginSubmitBtn.textContent = isLoading ? t("Giriş yapılıyor...") : t("Giriş Yap");
 }
 
@@ -474,6 +439,7 @@ function showModuleView(title) {
 }
 
 async function obsFetch(path, { method = "GET", body = null, headers = {}, refererPath = LOGIN_PATH } = {}) {
+  const generation = sessionGeneration;
   const reqHeaders = new Headers(headers);
   const cookies = getStoredCookies();
   if (cookies) {
@@ -485,8 +451,11 @@ async function obsFetch(path, { method = "GET", body = null, headers = {}, refer
     method,
     headers: reqHeaders,
     body,
+    cache: "no-store",
+    redirect: "error",
   });
 
+  if (generation !== sessionGeneration) throw new Error(t("Oturum süresi doldu, lütfen tekrar giriş yapın."));
   const updatedCookies = response.headers.get("X-OBS-Set-Cookie");
   if (updatedCookies) {
     setStoredCookies(updatedCookies);
@@ -653,14 +622,21 @@ async function loadCaptchaImage() {
   }
 
   const blob = await response.blob();
+  if (!blob.type.startsWith("image/")) throw new Error(t("OBS bağlantısı başlatılamadı."));
   if (captchaObjectUrl) {
     URL.revokeObjectURL(captchaObjectUrl);
   }
   captchaObjectUrl = URL.createObjectURL(blob);
   els.captchaImg.src = captchaObjectUrl;
+  els.loginSubmitBtn.disabled = false;
 }
 
 async function initLoginPage() {
+  els.loginSubmitBtn.disabled = true;
+  els.captchaCode.value = "";
+  els.captchaImg.removeAttribute("src");
+  if (captchaObjectUrl) URL.revokeObjectURL(captchaObjectUrl);
+  captchaObjectUrl = null;
   clearError();
   els.loginSection.classList.remove("hidden");
   els.dashboardSection.classList.add("hidden");
@@ -673,6 +649,9 @@ async function initLoginPage() {
     }
     const html = await response.text();
     const doc = parseHtml(html);
+    if (!doc.querySelector("#txtParamT01") || !doc.querySelector("#txtSecCode")) {
+      throw new Error(t("OBS bağlantısı başlatılamadı."));
+    }
     loginHiddenTokens = extractHiddenTokens(doc);
     await loadCaptchaImage();
   } catch (err) {
@@ -732,7 +711,7 @@ function getLetterBadgeClasses(letter) {
 }
 
 function getStatusPillClasses(resultStatus, passStatus) {
-  const passLower = (passStatus || "").toLowerCase();
+  const passLower = (passStatus || resultStatus || "").toLocaleLowerCase("tr-TR");
   if (passLower.includes("geçti")) {
     return "tone-green";
   }
@@ -900,19 +879,20 @@ function createGradeCard(course) {
   const meta = document.createElement("p");
   meta.className = "mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm text-slate-500";
   const code = document.createElement("span");
-  code.textContent = `${course.code}, ${t("Şube")} ${course.branch}`;
+  code.textContent = [course.code, course.branch && t("Şube") + " " + course.branch].filter(Boolean).join(", ");
   const status = document.createElement("span");
   status.className = `tag ${getStatusPillClasses(course.resultStatus, course.passStatus)}`;
   status.textContent = course.passStatus && course.passStatus !== "--"
     ? `${course.resultStatus}, ${course.passStatus}`
     : course.resultStatus;
-  meta.append(code, status);
+  meta.append(code);
+  if (status.textContent) meta.append(status);
   identity.append(courseName, meta);
 
   const exams = document.createElement("div");
   exams.className = "exam-scores";
   for (const exam of course.exams) {
-    exams.appendChild(createScore(t(exam.label), exam.score, { classAverage: course.classAverages?.exams[examKey(exam.label)] }));
+    exams.appendChild(createScore(t(exam.label), exam.score, { classAverage: exam.classAverage || course.classAverages?.exams[examKey(exam.label)] }));
   }
   if (course.exams.length === 0) {
     const empty = document.createElement("p");
@@ -983,276 +963,6 @@ function renderEnrolledContent(parsed) {
   els.moduleContent.appendChild(list);
 }
 
-// Sınav takvimi OBS'den değil, öğrencinin kendi bölümünün sitesindeki duyurulardan okunur.
-// Duyurudaki Excel tablosu indirilir ve yalnızca öğrencinin sınıfının (satır rengi) sınavları gösterilir.
-function isExamScheduleTitle(title) {
-  const text = title.toLocaleLowerCase("tr-TR");
-  if (/yüksek lisans|doktora|lisansüstü|mazeret|sonuç/.test(text)) return false;
-  return text.includes("sınav") && (text.includes("takvim") || text.includes("program"));
-}
-
-async function fetchSiteText(path, url) {
-  const response = await fetch(`${WORKER_BASE_URL}${path}?url=${encodeURIComponent(url)}`, { cache: "no-store" });
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  return response;
-}
-
-async function loadExamSchedule() {
-  const placement = await (studentPlacementPending || loadStudentPlacement(dashboardHomeHtml));
-  const { classYear, department } = placement;
-  if (!department) return { hasData: true, state: "noDepartment" };
-  const site = findDepartmentSite(department);
-  if (!site) return { hasData: true, state: "noSite", department };
-  if (!classYear) return { hasData: true, state: "noClass", department };
-  const student = { classYear, department: site.name };
-
-  const listResponse = await fetchSiteText(SITE_ANNOUNCEMENT_PATH, `${site.origin}/k/duyurular/`);
-  const matches = parseDepartmentAnnouncementsHtml(await listResponse.text())
-    .filter((item) => isExamScheduleTitle(item.title));
-  if (!matches.length) return { hasData: true, state: "none", student };
-
-  // Liste yeniden eskiye gelir. En yeni duyurunun dönemine ait takvimlerin hepsi, eskiden yeniye gösterilir.
-  const term = examTerm(matches[0].title);
-  const announcements = matches.filter((item) => examTerm(item.title) === term).reverse();
-
-  // Tek bir duyurunun alınamaması diğer takvimleri gizlemesin; hiçbiri alınamazsa hata gösterilir.
-  const results = await Promise.allSettled(announcements.map((item) => loadExamAnnouncement(item, classYear)));
-  if (results.every((result) => result.status === "rejected")) throw results[0].reason;
-  const schedules = results.map((result, i) => result.status === "fulfilled" ? result.value : { announcement: announcements[i], failed: true });
-  return { hasData: true, state: "found", student, schedules };
-}
-
-// Başlıktaki "2026-2027 ... Güz" bilgisinden dönemi çıkarır; yazılmamışsa boş döner.
-function examTerm(title) {
-  const text = title.toLocaleLowerCase("tr-TR");
-  return [text.match(/\d{4}\s*-\s*\d{4}/)?.[0].replace(/\s/g, ""), text.match(/güz|bahar|yaz/)?.[0]].filter(Boolean).join(" ");
-}
-
-async function loadExamAnnouncement(announcement, classYear) {
-  const pageResponse = await fetchSiteText(SITE_ANNOUNCEMENT_PATH, announcement.url);
-  const { links } = parseSiteAnnouncementHtml(await pageResponse.text());
-  const file = links.find((link) => /\.xlsx(?:$|\?)/i.test(link.url));
-  if (!file) return { announcement };
-
-  const fileResponse = await fetchSiteText(SITE_FILE_PATH, file.url);
-  const table = parseExamTableRows(await readXlsxRows(await fileResponse.arrayBuffer()), classYear);
-  return { announcement, file, table };
-}
-
-function createAnnouncementBlock(block) {
-  if (block.type === "table") {
-    const scroll = document.createElement("div");
-    scroll.className = "surface overflow-x-auto";
-    const table = document.createElement("table");
-    table.className = "min-w-full text-left text-sm";
-    if (block.headers.length) {
-      const thead = document.createElement("thead");
-      thead.className = "border-b border-slate-200 bg-slate-50 text-slate-600";
-      const headRow = document.createElement("tr");
-      for (const header of block.headers) {
-        const th = document.createElement("th");
-        th.className = "whitespace-nowrap px-4 py-2.5 font-semibold";
-        th.textContent = header;
-        headRow.appendChild(th);
-      }
-      thead.appendChild(headRow);
-      table.appendChild(thead);
-    }
-    const tbody = document.createElement("tbody");
-    tbody.className = "divide-y divide-slate-200 text-slate-800";
-    for (const cells of block.rows) {
-      const tr = document.createElement("tr");
-      for (const cell of cells) {
-        const td = document.createElement("td");
-        td.className = "px-4 py-2.5 align-top";
-        td.textContent = cell;
-        tr.appendChild(td);
-      }
-      tbody.appendChild(tr);
-    }
-    table.appendChild(tbody);
-    scroll.appendChild(table);
-    return scroll;
-  }
-  if (block.type === "list") {
-    const list = document.createElement("ul");
-    list.className = "list-disc space-y-1 pl-5 text-sm text-slate-700";
-    for (const item of block.items) {
-      const li = document.createElement("li");
-      li.textContent = item;
-      list.appendChild(li);
-    }
-    return list;
-  }
-  const paragraph = document.createElement(block.heading ? "h3" : "p");
-  paragraph.className = block.heading ? "text-base font-semibold text-slate-900" : "text-sm leading-relaxed text-slate-700";
-  paragraph.textContent = block.text;
-  return paragraph;
-}
-
-// Sınıfın tablodaki rengiyle uyumlu tonlar: sarı 1., turuncu 2., yeşil 3., mavi 4. sınıf.
-const EXAM_TONES = { 1: "tone-yellow", 2: "tone-orange", 3: "tone-green", 4: "tone-sky" };
-
-function createExamRow(exam, tone, isPast) {
-  const row = document.createElement("li");
-  row.className = `flex items-start gap-4 p-4${isPast ? " opacity-60" : ""}`;
-
-  const time = document.createElement("div");
-  time.className = `w-16 shrink-0 rounded-md px-1 py-2 text-center ${tone}`;
-  const clock = document.createElement("span");
-  clock.className = "block text-base font-semibold leading-tight tabular-nums";
-  clock.textContent = exam.time || "--:--";
-  time.appendChild(clock);
-  if (exam.duration) {
-    const duration = document.createElement("span");
-    duration.className = "block text-xs";
-    duration.textContent = t("{n} dk", { n: exam.duration });
-    time.appendChild(duration);
-  }
-
-  const body = document.createElement("div");
-  body.className = "min-w-0 flex-1";
-  const title = document.createElement("h4");
-  title.className = "font-semibold leading-snug text-slate-900";
-  title.textContent = exam.name;
-  const isHomework = (exam.type || "").toLocaleLowerCase("tr-TR").includes("ödev");
-  const kindBadge = document.createElement("span");
-  kindBadge.className = `tag shrink-0 ${isHomework ? "tone-violet" : "tone-neutral"}`;
-  kindBadge.textContent = isHomework ? t("Ödev/Proje") : t("Sınav");
-  const sub = document.createElement("p");
-  sub.className = "mt-0.5 text-sm leading-snug text-slate-500";
-  sub.textContent = [exam.code, exam.instructor].filter(Boolean).join(", ");
-  const places = document.createElement("dl");
-  places.className = "mt-2 flex flex-wrap gap-x-8 gap-y-2 empty:hidden";
-  if (exam.room && !isHomework) places.appendChild(createMetric(t("Derslik"), exam.room));
-  if (exam.proctors) places.appendChild(createMetric(t("Gözetmen"), exam.proctors));
-  const heading = document.createElement("div");
-  heading.className = "flex items-start justify-between gap-3";
-  heading.append(title, kindBadge);
-  body.append(heading, sub, places);
-
-  row.append(time, body);
-  return row;
-}
-
-// Aynı güne düşen sınavlar tek başlık altında toplanır; başlıkta gün adı ve kalan süre yazar.
-function createExamDay(date, exams, tone, todayKey) {
-  const section = document.createElement("section");
-  section.className = "surface";
-  const isPast = Boolean(date) && date < todayKey;
-
-  const head = document.createElement("header");
-  head.className = "flex items-center justify-between gap-3 border-b border-slate-200 bg-slate-50 px-4 py-2.5";
-  const day = date ? new Date(`${date}T00:00:00`) : null;
-  const locale = getLang() === "en" ? "en-GB" : "tr-TR";
-  const label = document.createElement("h3");
-  label.className = "font-semibold text-slate-900";
-  label.textContent = day ? day.toLocaleDateString(locale, { day: "numeric", month: "long", weekday: "long" }) : t("Tarih belirtilmemiş");
-
-  const diff = day ? Math.round((day - new Date(`${todayKey}T00:00:00`)) / 86400000) : null;
-  const badge = document.createElement("span");
-  badge.className = "shrink-0 text-sm font-medium text-slate-600";
-  badge.textContent = diff === null ? "" : diff === 0 ? t("Bugün") : diff === 1 ? t("Yarın") : diff > 1 ? t("{n} gün sonra", { n: diff }) : t("Geçti");
-  head.append(label, badge);
-
-  const list = document.createElement("ul");
-  list.className = "divide-y divide-slate-200";
-  list.append(...exams.map((exam) => createExamRow(exam, tone, isPast)));
-  section.append(head, list);
-  return section;
-}
-
-function renderExamContent(parsed) {
-  const messages = {
-    noDepartment: "Bölümün OBS'den okunamadığı için sınav takvimi bulunamadı.",
-    noSite: "Bölümün ({department}) internet sitesi tanımlı olmadığı için sınav takvimi bulunamadı.",
-    noClass: "Sınıfın OBS'den okunamadığı için sınav takvimi bulunamadı.",
-    none: "Bölümün sitesinde henüz sınav takvimi duyurulmadı.",
-  };
-  if (messages[parsed.state]) {
-    els.moduleContent.appendChild(createEmptyBox(t(messages[parsed.state], { department: parsed.department })));
-    return;
-  }
-
-  // Takvimler kapalı başlıklar olarak listelenir; öğrenci yalnızca istediğini açar.
-  const wrap = document.createElement("div");
-  wrap.className = "space-y-3";
-  wrap.append(...parsed.schedules.map((schedule) => createExamSchedule(schedule, parsed.student)));
-  els.moduleContent.appendChild(wrap);
-}
-
-function createChevron() {
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("viewBox", "0 0 24 24");
-  svg.setAttribute("fill", "none");
-  svg.setAttribute("stroke", "currentColor");
-  svg.setAttribute("stroke-width", "2");
-  svg.setAttribute("stroke-linecap", "round");
-  svg.setAttribute("stroke-linejoin", "round");
-  svg.setAttribute("aria-hidden", "true");
-  svg.setAttribute("class", "h-5 w-5 shrink-0 text-slate-500 transition-transform group-open:rotate-180");
-  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-  path.setAttribute("d", "M6 9l6 6 6-6");
-  svg.appendChild(path);
-  return svg;
-}
-
-function createExamSchedule(schedule, student) {
-  const { announcement, file, table, failed } = schedule;
-  const details = document.createElement("details");
-  details.className = "group";
-  // Açık takvim, dil değişince yeniden çizimde de açık kalır.
-  details.open = Boolean(schedule.open);
-  details.addEventListener("toggle", () => { schedule.open = details.open; });
-  const card = document.createElement("summary");
-  card.className = "surface flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3.5 hover:bg-slate-50 [&::-webkit-details-marker]:hidden";
-  const heading = document.createElement("div");
-  heading.className = "min-w-0";
-  const section = document.createElement("div");
-  section.className = "space-y-3 pt-3";
-  details.append(card, section);
-  const title = document.createElement("h3");
-  title.className = "text-base font-semibold leading-snug text-slate-900";
-  title.textContent = announcement.title;
-  const meta = document.createElement("p");
-  meta.className = "mt-0.5 text-sm text-slate-500";
-  meta.textContent = `${student.department}, ${t("{n}. sınıf", { n: student.classYear })}`;
-  const links = document.createElement("div");
-  links.className = "flex flex-wrap gap-x-4 gap-y-1 px-1";
-  for (const [label, url] of [[t("Duyuruyu bölüm sitesinde aç"), announcement.url], file && [t("Sınav takvimini indir"), file.url]].filter(Boolean)) {
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.target = "_blank";
-    anchor.rel = "noopener noreferrer";
-    anchor.className = "link text-sm";
-    anchor.textContent = label;
-    links.appendChild(anchor);
-  }
-  heading.append(title, meta);
-  card.append(heading, createChevron());
-  section.appendChild(links);
-
-  if (failed) {
-    section.appendChild(createEmptyBox(t("Bu sınav takvimi alınamadı. Duyuruyu bölüm sitesinden açabilirsin.")));
-    return details;
-  }
-  if (!table?.found) {
-    section.appendChild(createEmptyBox(t("Duyuruda okunabilir bir sınav tablosu (Excel) bulunamadı. Duyuruyu bölüm sitesinden açabilirsin.")));
-    return details;
-  }
-  if (table.exams.length === 0) {
-    section.appendChild(createEmptyBox(t("Bu tabloda {n}. sınıf için sınav bulunamadı.", { n: student.classYear })));
-    return details;
-  }
-  const now = new Date();
-  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-  const days = new Map();
-  for (const exam of table.exams) days.set(exam.date, [...(days.get(exam.date) || []), exam]);
-  const tone = EXAM_TONES[student.classYear] || EXAM_TONES[1];
-  for (const [date, exams] of days) section.appendChild(createExamDay(date, exams, tone, today));
-  return details;
-}
-
 function renderPortalContent(parsed) {
   const count = parsed.profile.length || parsed.count;
   els.moduleCount.textContent = parsed.profile.length ? t("{n} bilgi", { n: count }) : t("{n} kayıt", { n: count });
@@ -1302,7 +1012,7 @@ function renderPortalContent(parsed) {
       for (const header of tableData.headers) {
         const th = document.createElement("th");
         th.className = "whitespace-nowrap px-4 py-2.5 font-semibold";
-        th.textContent = header;
+        th.textContent = t(header);
         tr.appendChild(th);
       }
       thead.appendChild(tr);
@@ -1465,12 +1175,14 @@ const CATEGORIES = {
   },
   exams: {
     title: "Sınav Takvimi",
-    load: loadExamSchedule,
-    render: renderExamContent,
-    hideCount: true,
+    path: "/oibs/std/sinav_takvimi.aspx",
+    menuLabel: "Sınav Takvimi",
+    parse: (html) => parsePortalPage(html, "exams"),
+    render: renderPortalContent,
   },
   schedule: {
     title: "Ders Programım",
+    menuLabel: "Ders Programı",
     path: "/oibs/std/std_time_table.aspx",
     parse: (html) => parsePortalPage(html, "schedule"),
     render: renderWeeklySchedule,
@@ -1622,6 +1334,7 @@ async function openCategory(categoryKey, { semesterValue = null, filterValues = 
       }
       const formData = new URLSearchParams({
         ...activeFormState,
+        ...(els.semesterSelect.value ? { cmbDonemler: els.semesterSelect.value } : {}),
         ...activeFilterValues,
         __EVENTTARGET: semesterValue ? "cmbDonemler" : (filterName || Object.keys(activeFilterValues).at(-1) || ""),
         __EVENTARGUMENT: "",
@@ -1641,15 +1354,30 @@ async function openCategory(categoryKey, { semesterValue = null, filterValues = 
       });
     }
 
-    const html = await result.response.text();
-    const doc = parseHtml(html);
+    let html = await result.response.text();
     if (isStale()) return;
+    let doc = parseHtml(html);
 
     if (isLoginPage(doc, result.finalUrl)) {
       await expireSession();
       return;
     }
 
+    // BEÜ bazı modülleri yalnızca oturuma ait menü bağlantısından açar.
+    if (!isPostback && !category.menuLabel && (!result.response.ok || /\/(?:404|error)\.aspx/i.test(result.finalUrl))) {
+      await Promise.all([overviewPending, classAverageQueue]);
+      if (isStale()) return;
+      const menu = await findMenuLink(category.menuLabel || category.title);
+      if (isStale()) return;
+      if (menu.expired) return expireSession();
+      if (menu.link) {
+        result = await obsFetch(menu.link.path, { refererPath: INDEX_PATH });
+        html = await result.response.text();
+        if (isStale()) return;
+        doc = parseHtml(html);
+        if (isLoginPage(doc, result.finalUrl)) return expireSession();
+      }
+    }
     const parsed = category.parse(html);
     // Program seçicisi de ders de yoksa gelen sayfa ders programı değil, OBS'nin hata sayfasıdır.
     if (categoryKey === "departmentSchedule" && !parsed.hasData && !parsed.isDepartmentPage) {
@@ -1707,6 +1435,7 @@ els.loginForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   clearError();
 
+  if (els.loginSubmitBtn.disabled) return;
   const username = els.username.value.trim();
   const password = els.password.value;
   const secCode = els.captchaCode.value.trim();
@@ -1754,6 +1483,11 @@ els.loginForm.addEventListener("submit", async (event) => {
       return;
     }
 
+    if (!response.ok || !doc.querySelector("#lblOgrenciAdSoyad, #proMenu, #IFRAME1")) {
+      await initLoginPage();
+      showError(t("OBS giriş işlemini tamamlayamadı. Resmî OBS üzerinden kontrol et."));
+      return;
+    }
     els.password.value = "";
     els.captchaCode.value = "";
     sessionStorage.setItem(STORAGE_KEYS.authenticated, "1");
@@ -1765,6 +1499,7 @@ els.loginForm.addEventListener("submit", async (event) => {
   } catch (err) {
     showError(err.message || t("Giriş isteği sırasında hata oluştu."));
   } finally {
+    els.password.value = "";
     setLoginLoading(false);
   }
 });
@@ -1859,7 +1594,7 @@ async function bootstrap() {
     const landed = await followAutoPostForms(await response.text(), finalUrl);
     const html = landed.html;
     const doc = parseHtml(html);
-    const alive = !isLoginPage(doc, landed.finalUrl);
+    const alive = response.ok && !isLoginPage(doc, landed.finalUrl) && Boolean(doc.querySelector("#lblOgrenciAdSoyad, #proMenu, #IFRAME1, a[href*='start.aspx']"));
     if (alive) {
       dashboardHomeHtml = html;
       updateDashboardOverview(html);
