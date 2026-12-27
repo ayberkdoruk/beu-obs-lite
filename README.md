@@ -26,7 +26,7 @@ Resmî OBS sekmesindeki oturum aktarılmaz. e-Devlet girişi, şifre sıfırlama
 
 - Öğrenci özeti, AGNO, dönem ve kayıt bilgileri
 - Not listesi, açıklanan sınıf ortalamaları, alınan dersler ve devamsızlık
-- Akademik takvim ve OBS sınav takvimi
+- Kişisel ve bölüm ders programları, akademik takvim ve OBS sınav takvimi
 - Danışman, staj bilgileri ve OBS’nin sunduğu transkript PDF’i
 - [Üniversite ana sayfasındaki](https://beun.edu.tr/) haber ve duyurular
 - Türkçe ve İngilizce arayüz, açık ve koyu tema

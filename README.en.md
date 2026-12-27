@@ -20,7 +20,7 @@ Your existing university browser session is separate. Use [official OBS](https:/
 
 ## Features
 
-View your academic summary, grades, published class averages, enrolled courses, attendance, exam dates, academic calendar, advisor, internships and the transcript PDF supplied by OBS. The dashboard includes university news and announcements. English and Turkish interfaces and light and dark themes are available.
+View your academic summary, grades, published class averages, enrolled courses, attendance, personal and department timetables, exam dates, academic calendar, advisor, internships and the transcript PDF supplied by OBS. The dashboard includes university news and announcements. English and Turkish interfaces and light and dark themes are available.
 
 Data availability depends on OBS. Changes to the portal layout may affect parsing. Confirm important dates and grades in the official system.
 

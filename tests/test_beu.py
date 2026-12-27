@@ -31,6 +31,9 @@ FEED = """<a href="/tr/news/example"><h3>Kampüs haberi</h3></a>
 <a href="/tr/news/example"><h3>Tekrar</h3></a>
 <a href="https://example.invalid/tr/news/example"><h3>Yabancı</h3></a>
 <a href="/tr/announcements/example"><span>03</span><span>Mar</span><p>Örnek duyuru</p></a>"""
+PIVOT = """<div class="tt-pivot-frame"><table id="grdPivot" class="myGridClass">
+<thead><tr><th>Saat</th><th>Pazartesi</th></tr></thead>
+<tbody><tr><td>09:00-09:50</td><td>Örnek Çizelge</td></tr></tbody></table></div>"""
 PAGES = {
     "login.aspx": LOGIN,
     "index.aspx": HOME,
@@ -38,6 +41,8 @@ PAGES = {
     "not_listesi_op.aspx": GRADE,
     "ders_yoklama_durum.aspx": REPEATER,
     "staj_bilgileri.aspx": REPEATER.replace("Yoklama Girişi Yapılmamış", "Staj kaydı"),
+    "std_time_table.aspx": TERM + PIVOT,
+    "std_time_table_dep.aspx": TERM + PIVOT,
     "ogr_danisman.aspx": '<span id="lblAdSoyad">Örnek Danışman</span>',
     "ogr_alinan_dersler.aspx": TERM + '<div id="coursesContainer"><div class="course-card-item">'
                                '<div class="course-name">Örnek Ders</div></div></div>',
@@ -98,9 +103,10 @@ def run():
         expect(page.locator("#site-news-list a")).to_have_count(1)
         expect(page.locator("#site-announcements-list")).to_contain_text("Örnek duyuru")
         assert posts[0][1]["__VIEWSTATE"] == ["fixture"]
-        expect(page.locator(".category-card")).to_have_count(8)
+        expect(page.locator(".category-card")).to_have_count(10)
         assert "not_listesi_op.aspx" not in requests and "ogr_alinan_dersler.aspx" not in requests
         assert not page.evaluate("sessionStorage.getItem('obs_cookies')")
+        assert not any(name.startswith("std_time_table") for name in requests)
         for category, outputs in [
             ("grades", ["Örnek Ders", "65.2", "BA", "Şube 2"]),
             ("attendance", ["Yoklama Girişi Yapılmamış"]),
@@ -108,6 +114,8 @@ def run():
             ("enrolled", ["Örnek Ders"]),
             ("internship", ["Staj kaydı"]),
             ("calendar", ["Dönem Başlangıcı", "Takvim Adı"]),
+            ("schedule", ["Örnek Çizelge", "09:00"]),
+            ("departmentSchedule", ["Örnek Çizelge", "09:00"]),
             ("transcript", ["Belgeyi aç", "İndir"]),
             ("exams", ["Salon A", "01.01.2030", "TST101"]),
         ]:
@@ -123,13 +131,19 @@ def run():
         for width in (375, 1280):
             page.set_viewport_size({"width": width, "height": 800})
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        page.set_viewport_size({"width": 390, "height": 800})
+        page.click("#back-to-categories-btn")
+        PAGES["std_time_table.aspx"] = TERM + PIVOT.replace("Örnek Çizelge", "")
+        page.click('[data-category="schedule"]')
+        expect(page.locator("#module-content")).to_contain_text("haftalık ders programı bulunamadı")
+        expect(page.locator("#status-banner")).to_be_hidden()
         page.click("#logout-btn")
         expect(page.locator("#login-section")).to_be_visible()
         assert not page.evaluate("sessionStorage.getItem('obs_authenticated')")
         assert not errors, errors
         browser.close()
     server.shutdown()
-    print("PASS BEUN sign-in, overview, feed, 8 modules, filters, layout and logout")
+    print("PASS BEUN sign-in, overview, feed, 10 modules, filters, layout and logout")
 
 
 if __name__ == "__main__":

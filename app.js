@@ -916,6 +916,98 @@ function renderInternshipContent(parsed) {
   els.moduleContent.appendChild(createEmptyBox(t("OBS sayfasında görüntülenecek staj kaydı bulunmuyor.")));
 }
 
+// Ders Programım ve Bölüm Ders Programı: her gün bir sütun, bugünün sütunu işaretli.
+function renderWeeklySchedule(parsed) {
+  const lessonCount = parsed.scheduleDays.reduce((total, day) => total + day.lessons.length, 0);
+  const activeDays = parsed.scheduleDays.filter((day) => day.lessons.length).length;
+  els.moduleCount.textContent = t("{n} ders, {m} gün", { n: lessonCount, m: activeDays });
+
+  if (!lessonCount) {
+    els.moduleContent.appendChild(createEmptyBox(t("Bu dönem için haftalık ders programı bulunamadı.")));
+    return;
+  }
+
+  const grid = document.createElement("div");
+  grid.className = "schedule-grid";
+  const today = new Date().toLocaleDateString("tr-TR", { weekday: "long" });
+
+  for (const day of parsed.scheduleDays) {
+    const isToday = day.name === today;
+    const column = document.createElement("section");
+    column.className = "schedule-day";
+
+    const heading = document.createElement("div");
+    heading.className = `flex items-baseline justify-between gap-2 border-b-2 pb-1.5 ${isToday ? "border-[color:var(--accent)]" : "border-slate-300"}`;
+    const dayName = document.createElement("h3");
+    dayName.className = "font-semibold text-slate-900";
+    dayName.textContent = t(day.name);
+    const dayCount = document.createElement("span");
+    dayCount.className = "text-sm text-slate-500";
+    dayCount.textContent = isToday ? t("Bugün") : day.lessons.length ? t("{n} ders", { n: day.lessons.length }) : "";
+    heading.append(dayName, dayCount);
+
+    column.appendChild(heading);
+    if (!day.lessons.length) {
+      const empty = document.createElement("p");
+      empty.className = "py-1 text-sm text-slate-500";
+      empty.textContent = t("Ders yok");
+      column.appendChild(empty);
+    }
+
+    for (const lesson of day.lessons) {
+      const card = document.createElement("article");
+      card.className = "surface schedule-lesson";
+
+      const time = document.createElement("p");
+      time.className = "lesson-time";
+      time.textContent = [lesson.startTime, lesson.endTime].filter(Boolean).join("–");
+
+      const name = document.createElement("h4");
+      name.className = "lesson-name";
+      name.textContent = lesson.name || t("Ders adı belirtilmemiş");
+
+      const code = document.createElement("p");
+      code.className = "lesson-code";
+      code.textContent = [lesson.code, lesson.branch && `${t("Şube")} ${lesson.branch}`].filter(Boolean).join(", ");
+      card.append(time, name, code);
+
+      const details = document.createElement("dl");
+      details.className = "lesson-details";
+      for (const [label, value] of [[t("Derslik"), lesson.room], [t("Öğretim elemanı"), lesson.instructor]]) {
+        if (value) details.appendChild(createMetric(label, value, "lesson-detail"));
+      }
+      card.appendChild(details);
+      column.appendChild(card);
+    }
+
+    grid.appendChild(column);
+  }
+
+  els.moduleContent.appendChild(grid);
+  equalizeLessonHeights(grid);
+}
+
+// Blokların stilleri style.css'tedir; Tailwind sınıfları sonradan üretildiği için ölçümü yanıltır.
+// Tüm ders blokları en uzun blokla aynı yükseklikte olur. Genişlik değişince (ör. telefon döndürülünce) yeniden ölçülür.
+function equalizeLessonHeights(grid) {
+  const lessons = Array.from(grid.querySelectorAll(".schedule-lesson"));
+  const measure = () => {
+    grid.style.removeProperty("--lesson-height");
+    const tallest = Math.max(...lessons.map((lesson) => lesson.getBoundingClientRect().height));
+    grid.style.setProperty("--lesson-height", `${tallest}px`);
+  };
+  measure();
+  void document.fonts?.ready.then(measure);
+
+  let width = grid.clientWidth;
+  new ResizeObserver(() => {
+    // Sayfa gizlenince genişlik 0 olur; o sırada ölçüm yapılmaz.
+    if (!grid.clientWidth || grid.clientWidth === width) return;
+    width = grid.clientWidth;
+    requestAnimationFrame(measure);
+  }).observe(grid);
+}
+
 const CATEGORIES = {
   grades: {
     title: "Not Listesi",
@@ -955,6 +1047,21 @@ const CATEGORIES = {
     menuLabel: "Sınav Takvimi",
     parse: (html) => parsePortalPage(html, "exams"),
     render: renderPortalContent,
+  },
+  schedule: {
+    title: "Ders Programım",
+    menuLabel: "Ders Programı",
+    path: "/oibs/std/std_time_table.aspx",
+    parse: (html) => parsePortalPage(html, "schedule"),
+    render: renderWeeklySchedule,
+  },
+  departmentSchedule: {
+    title: "Bölüm Ders Programı",
+    path: "/oibs/std/std_time_table_dep.aspx",
+    // Doğrudan istek OBS'de 500 hatası verir; ilk açılış menü bağlantısından yapılır.
+    menuLabel: "Bölüm Ders Programı",
+    parse: (html) => parsePortalPage(html, "departmentSchedule"),
+    render: renderWeeklySchedule,
   },
   attendance: {
     title: "Devamsızlık Durumu",
@@ -1030,7 +1137,7 @@ async function expireSession() {
   showError(t("Oturum süresi doldu, lütfen tekrar giriş yapın."));
 }
 
-async function openCategory(categoryKey, { semesterValue = null, filterValues = null, filterName = null } = {}) {
+async function openCategory(categoryKey, { semesterValue = null, filterValues = null, filterName = null, retried = false, reopenMenu = false } = {}) {
   const category = CATEGORIES[categoryKey];
   if (!category) return;
 
@@ -1075,7 +1182,7 @@ async function openCategory(categoryKey, { semesterValue = null, filterValues = 
     let result;
     const isPostback = Boolean((semesterValue || Object.keys(activeFilterValues).length) && activeFormState);
     let menuPath = "";
-    if (category.menuLabel && !isPostback) {
+    if (category.menuLabel && (!isPostback || reopenMenu)) {
       // Menü bağlantısı hedef sayfayı oturumda tutar; paralel istekler araya girerse OBS hata sayfası döndürür.
       await overviewPending;
       if (isStale()) return;
@@ -1088,6 +1195,12 @@ async function openCategory(categoryKey, { semesterValue = null, filterValues = 
       menuPath = menu.link?.path || "";
     }
     if (isPostback) {
+      // Hata sonrası sayfa menüden yeniden açılır, ardından aynı seçim aynı form durumuyla tekrar gönderilir.
+      if (menuPath) {
+        const reopened = await obsFetch(menuPath, { method: "GET", refererPath: INDEX_PATH });
+        await reopened.response.text();
+        if (isStale()) return;
+      }
       const formData = new URLSearchParams({
         ...activeFormState,
         ...(els.semesterSelect.value ? { cmbDonemler: els.semesterSelect.value } : {}),
@@ -1134,13 +1247,30 @@ async function openCategory(categoryKey, { semesterValue = null, filterValues = 
         if (isLoginPage(doc, result.finalUrl)) return expireSession();
       }
     }
-    if (!result.response.ok) throw new Error("HTTP " + result.response.status);
     const parsed = category.parse(html);
+    // Program seçicisi de ders de yoksa gelen sayfa ders programı değil, OBS'nin hata sayfasıdır.
+    if (categoryKey === "departmentSchedule" && (!result.response.ok || (!parsed.hasData && !parsed.isDepartmentPage))) {
+      if (retried) {
+        // Eski seçimin programı yeni seçimin altında kalıp yanıltmasın.
+        currentView = null;
+        els.moduleContent.replaceChildren();
+        els.moduleCount.textContent = "";
+        throw new Error(t("OBS bölüm ders programını döndürmedi. Lütfen tekrar dene."));
+      }
+      // Kullanıcının seçtiği dönem, program ve sınıf yeniden denemede korunur.
+      return openCategory(categoryKey, { semesterValue, filterValues: { ...activeFilterValues }, filterName, retried: true, reopenMenu: true });
+    }
+    if (!result.response.ok) throw new Error("HTTP " + result.response.status);
     activeFormState = parsed.formState || null;
     for (const filter of parsed.selectOptions || []) {
       // OBS, dönem değişince filtreleri sıfırlayabilir.
       const selected = filter.options.find((option) => option.selected);
       if (selected) activeFilterValues[filter.name] = selected.value;
+    }
+    // Bölüm programı ilk GET'te tablo göstermeyebilir; seçili program/sınıfla bir kez daha istenir.
+    if (categoryKey === "departmentSchedule" && !parsed.hasData && !isPostback && !retried && parsed.selectOptions?.some(filter => filter.name === "cmbProgram" && filter.options.length)) {
+      const first = parsed.selectOptions.find((filter) => filter.name === "cmbProgram") || parsed.selectOptions[0];
+      return openCategory(categoryKey, { filterValues: { ...activeFilterValues }, filterName: first.name, retried: true });
     }
     currentView = { category, parsed };
     renderParsedView(category, parsed);

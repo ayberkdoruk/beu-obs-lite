@@ -381,6 +381,98 @@ function parseTable(table) {
   return { headers, rows: dataRows };
 }
 
+function titleCaseTurkish(value) {
+  return cleanText(value)
+    .toLocaleLowerCase("tr-TR")
+    .replace(/(^|[\s'-])([a-zçğıöşü])/gu, (_, boundary, letter) => boundary + letter.toLocaleUpperCase("tr-TR"));
+}
+
+function formatInstructor(value) {
+  return titleCaseTurkish(cleanText(value).replace(/\s*\.\s*/g, ". "));
+}
+
+function parseCourseCode(value) {
+  const match = cleanText(value).match(/^(.*?)\s*\(([^)]+)\)$/);
+  return match ? { code: match[1].trim(), branch: match[2].trim() } : { code: cleanText(value), branch: "" };
+}
+
+function formatRoom(value) {
+  const match = cleanText(value).match(/^(.*?)\((.*?)\)(?:\[(.*?)\])?$/);
+  if (!match) return cleanText(value);
+  const room = cleanText(match[1]);
+  const building = titleCaseTurkish(match[2]);
+  const parts = [room, building].filter((part, index, all) => part && all.findIndex((item) => item.toLocaleLowerCase("tr-TR") === part.toLocaleLowerCase("tr-TR")) === index);
+  return parts.join(", ");
+}
+
+function parseTimeRange(value) {
+  const match = cleanText(value).match(/^(\d{1,2}:\d{2})\s*[-–—]\s*(\d{1,2}:\d{2})$/);
+  return match ? { startTime: match[1], endTime: match[2] } : { startTime: cleanText(value), endTime: "" };
+}
+
+function parseWeeklySchedule(table) {
+  const headers = Array.from(table.querySelectorAll("thead th, tbody > tr:first-child > th"), (cell) => cleanText(cell.textContent));
+  const days = headers.slice(1).map((name) => ({ name, lessons: [] }));
+  for (const row of table.querySelectorAll("tbody tr")) {
+    const cells = Array.from(row.querySelectorAll(":scope > td"));
+    const time = cleanText(cells[0]?.textContent);
+    if (!time) continue;
+    const timeRange = parseTimeRange(time);
+    for (let index = 0; index < days.length; index += 1) {
+      const cell = cells[index + 1];
+      if (!cell) continue;
+      const cards = Array.from(cell.querySelectorAll(".course-info"));
+      if (cards.length) {
+        for (const card of cards) {
+          const parsedCode = parseCourseCode(card.querySelector(".course-code")?.textContent);
+          days[index].lessons.push({
+            ...timeRange,
+            code: parsedCode.code,
+            branch: parsedCode.branch,
+            name: cleanText(card.querySelector(".course-name")?.textContent),
+            room: formatRoom(card.querySelector(".course-room")?.textContent),
+            instructor: formatInstructor(card.querySelector(".course-instructor")?.textContent),
+          });
+        }
+      } else {
+        const fallback = cleanText(cell.textContent);
+        if (fallback) days[index].lessons.push({ ...timeRange, code: "", branch: "", name: fallback, room: "", instructor: "" });
+      }
+    }
+  }
+  return days;
+}
+
+// Bölüm programı her gün için ayrı tablo verir (grd0 = Pazartesi). Sütunlar:
+// Saat, Ders Kodu, Ders Adı, Derslik, Öğretim Elemanı. Çıktı haftalık programla aynı yapıdadır.
+function parseDepartmentSchedule(doc) {
+  const weekdays = ["Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi", "Pazar"];
+  const days = weekdays.map((name, index) => {
+    const table = doc.getElementById(`grd${index}`);
+    const rows = table ? parseTable(table).rows : [];
+    const lessons = rows
+      .filter((cells) => cells.length >= 5)
+      .map(([time, code, name, room, instructor]) => ({
+        ...parseTimeRange(time),
+        ...parseCourseCode(code),
+        name,
+        room: formatRoom(room),
+        instructor: formatInstructor(instructor),
+      }));
+    return { name, lessons };
+  });
+  // Hafta sonu yalnızca ders varsa gösterilir.
+  return days.filter((day, index) => index < 5 || day.lessons.length);
+}
+
+// Program ve sınıf seçicileri dolu gelmiş ama ders yoksa sayfa geçerlidir, yalnızca boştur (OBS boş gün tablosunu basmayabilir).
+// Okunamayan ders satırı varsa sayfa yapısı değişmiş olabilir; o zaman boş sayılmaz.
+function isEmptyDepartmentSchedule(doc) {
+  if (!doc.querySelector("select#cmbProgram option") || !doc.querySelector("select#cmbSinif option")) return false;
+  const tables = Array.from(doc.querySelectorAll('table[id^="grd"]')).filter((table) => /^grd\d$/.test(table.id));
+  return tables.every((table) => parseTable(table).rows.every((cells) => cells.length < 2));
+}
+
 // Yalnızca üniversitenin kendi alan adındaki https adresleri kabul edilir.
 function toSiteUrl(value) {
   if (!value) return "";
@@ -454,6 +546,7 @@ export function parsePortalPage(htmlText, kind) {
   const { doc, semesters, selectedSemester, formState } = parseBasePage(htmlText);
   let tables = [];
   let profile = [];
+  let scheduleDays = [];
   let courseCount = null;
 
   if (kind === "advisor") {
@@ -464,6 +557,12 @@ export function parsePortalPage(htmlText, kind) {
       const value = cleanText(doc.getElementById(id)?.textContent);
       if (value) profile.push({ label, value });
     }
+  } else if (kind === "schedule") {
+    const table = doc.querySelector("#grdPivot, .pivot-grid, .tt-pivot-frame table");
+    if (table) scheduleDays = parseWeeklySchedule(table);
+  } else if (kind === "departmentSchedule") {
+    const pivot = doc.querySelector("#grdPivot, .pivot-grid, .tt-pivot-frame table");
+    scheduleDays = pivot?.querySelector("th") ? parseWeeklySchedule(pivot) : parseDepartmentSchedule(doc);
   } else if (kind === "exams") {
     tables = Array.from(doc.querySelectorAll(".exam-group-container"), parseExamGroup)
       .filter(table => table.rows.length);
@@ -510,6 +609,9 @@ export function parsePortalPage(htmlText, kind) {
     }).filter((table) => table.rows.length);
   }
 
+  const lessonCount = scheduleDays.reduce((total, day) => total + day.lessons.length, 0);
+  const timetable = (kind === "schedule" || kind === "departmentSchedule")
+    && Boolean(doc.querySelector(".tt-pivot-frame, .pivot-grid, #grdPivot"));
   const rowCount = tables.reduce((total, table) => total + table.rows.length, 0);
 
   const selectOptions = Array.from(doc.querySelectorAll("select"))
@@ -527,8 +629,10 @@ export function parsePortalPage(htmlText, kind) {
     }));
 
   return {
-    hasData: kind === "internship" || tables.length > 0 || profile.length > 0,
-    isEmpty: (kind === "exams" && Boolean(doc.querySelector("#cmbSinavTipi")))
+    hasData: kind === "internship" || tables.length > 0 || profile.length > 0 || lessonCount > 0,
+    isDepartmentPage: kind === "departmentSchedule" && (timetable || Boolean(doc.querySelector("select#cmbProgram"))),
+    isEmpty: timetable || (kind === "departmentSchedule" && isEmptyDepartmentSchedule(doc))
+      || (kind === "exams" && Boolean(doc.querySelector("#cmbSinavTipi")))
       || (kind === "attendance" && Boolean(doc.querySelector(".rpt-row-header"))),
     formState,
     semesters,
@@ -536,6 +640,7 @@ export function parsePortalPage(htmlText, kind) {
     tables,
     profile,
     selectOptions,
-    count: courseCount ?? rowCount,
+    scheduleDays,
+    count: lessonCount || (courseCount ?? rowCount),
   };
 }
