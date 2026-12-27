@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { Readable } from "node:stream";
+import { sessionFor } from "./sessions.mjs";
 import worker from "./worker/src/index.js";
 
 const host = "127.0.0.1";
@@ -13,7 +14,7 @@ const server = createServer(async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Referrer-Policy", "no-referrer");
-  res.setHeader("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://cdn.beun.edu.tr https://cdn1.beun.edu.tr; frame-src blob:; frame-ancestors 'none'; form-action 'none'; base-uri 'none'");
+  res.setHeader("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob: https://cdn.beun.edu.tr https://cdn1.beun.edu.tr; object-src 'none'; frame-src blob:; frame-ancestors 'none'; form-action 'none'; base-uri 'none'");
   try {
     if (req.headers.host !== host + ":" + port || !req.url.startsWith("/") || req.url.startsWith("//")) {
       return res.writeHead(403).end();
@@ -27,11 +28,27 @@ const server = createServer(async (req, res) => {
       return res.end(body);
     }
     if (!["GET", "POST"].includes(req.method)) return res.writeHead(405).end();
+    if (req.method === "POST") {
+      if (req.headers.origin !== origin) return res.writeHead(403).end();
+      if (!/^application\/x-www-form-urlencoded(?:;|$)/i.test(req.headers["content-type"] || "")) return res.writeHead(415).end();
+      const size = Number(req.headers["content-length"]);
+      if (!Number.isFinite(size) || size > 2 * 1024 * 1024) return res.writeHead(413).end();
+    }
+    let jar;
+    if (url.pathname.startsWith("/oibs/")) {
+      if (!req.headers["x-obs-referer"] || (req.headers["sec-fetch-site"] && req.headers["sec-fetch-site"] !== "same-origin")) {
+        return res.writeHead(403).end();
+      }
+      const session = sessionFor(url.pathname, req.method, req.headers);
+      if (session.cookie) res.setHeader("Set-Cookie", session.cookie);
+      if (!session.jar) return res.writeHead(401, { "X-OBS-Final-Url": "/oibs/std/login.aspx" }).end();
+      jar = session.jar;
+    }
     const request = new Request(url, {
       method: req.method, headers: req.headers,
       ...(req.method === "POST" ? { body: Readable.toWeb(req), duplex: "half" } : {}),
     });
-    const response = await worker.fetch(request);
+    const response = await worker.fetch(request, jar);
     res.writeHead(response.status, Object.fromEntries(response.headers));
     if (!response.body) return res.end();
     Readable.fromWeb(response.body).on("error", () => res.destroy()).pipe(res);

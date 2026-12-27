@@ -1,43 +1,20 @@
-// Gizlilik: Bu Worker istek gövdesini (şifre, form verileri) kaydetmez, loglamaz ve
-// önbelleğe almaz. Gövde yalnızca yönlendirme takibi için bellekte tutulur ve
-// istek bitince serbest bırakılır. Hata yanıtları gövde içeriğini yansıtmaz.
-// Observability kapalıdır (wrangler.toml).
+// Yerel sunucu her sekme için ayrı bir OBS çerez deposu sağlar.
 const TARGET_ORIGIN = "https://obs.beun.edu.tr";
 const MAX_REDIRECTS = 5;
 const SITE_HOME_PATH = "/__site/home";
 const SITE_HOME_URL = "https://beun.edu.tr/";
 const ALLOWED_METHODS = new Set(["GET", "POST"]);
 
-function parseCookieHeader(cookieStr) {
-  const jar = new Map();
-  if (!cookieStr) return jar;
-  for (const part of cookieStr.split(";")) {
-    const idx = part.indexOf("=");
-    if (idx <= 0) continue;
-    const name = part.slice(0, idx).trim();
-    const value = part.slice(idx + 1).trim();
-    if (name) jar.set(name, value);
-  }
-  return jar;
-}
-
-function extractSetCookies(headers) {
-  if (typeof headers.getSetCookie === "function") {
-    return headers.getSetCookie();
-  }
-  const raw = headers.get("set-cookie");
-  return raw ? [raw] : [];
-}
-
 function mergeSetCookies(jar, headers) {
-  for (const entry of extractSetCookies(headers)) {
+  for (const entry of headers.getSetCookie()) {
     const semi = entry.indexOf(";");
     const pair = (semi === -1 ? entry : entry.slice(0, semi)).trim();
     const eq = pair.indexOf("=");
     if (eq <= 0) continue;
     const name = pair.slice(0, eq).trim();
     const value = pair.slice(eq + 1).trim();
-    if (name) jar.set(name, value);
+    if (!value || /;\s*max-age=0(?:;|$)/i.test(entry)) jar.delete(name);
+    else if (name) jar.set(name, value);
   }
 }
 
@@ -63,15 +40,16 @@ async function fetchSitePage() {
   const response = await fetch(SITE_HOME_URL, {
     headers: { Accept: "text/html", "Accept-Language": "tr-TR" },
     redirect: "error",
+    signal: AbortSignal.timeout(15000),
   });
   if (!response.ok) return new Response("Site unavailable", { status: 502 });
   return new Response(response.body, {
-    headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
+    headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" },
   });
 }
 
 export default {
-  async fetch(request) {
+  async fetch(request, cookieJar) {
     const reqUrl = new URL(request.url);
     const origin = request.headers.get("Origin");
     if ((origin && origin !== reqUrl.origin) || (request.method === "POST" && !origin)) {
@@ -112,7 +90,8 @@ export default {
       return new Response("Forbidden target", { status: 403 });
     }
 
-    const cookieJar = parseCookieHeader(request.headers.get("X-OBS-Cookie"));
+    if (!(cookieJar instanceof Map)) return new Response(null, { status: 401 });
+    const signal = AbortSignal.timeout(30000);
     const bodyBuffer =
       request.method === "POST" ? await request.arrayBuffer() : null;
 
@@ -147,7 +126,7 @@ export default {
         method,
         headers: upstreamHeaders,
         body: method === "POST" ? payload : undefined,
-        redirect: "manual",
+        redirect: "manual", signal,
       });
 
       mergeSetCookies(cookieJar, upstreamRes.headers);
@@ -165,7 +144,8 @@ export default {
         upstreamRes.headers.get("Location"),
         currentUrl.toString()
       );
-      if (nextUrl.origin !== TARGET_ORIGIN) {
+      await upstreamRes.body?.cancel();
+      if (hop === MAX_REDIRECTS || nextUrl.origin !== TARGET_ORIGIN || nextUrl.username || nextUrl.password) {
         return new Response("Blocked external redirect", {
           status: 502,
         });
@@ -180,20 +160,14 @@ export default {
 
     const responseHeaders = new Headers();
     const upstreamType = upstreamRes.headers.get("Content-Type");
-    if (upstreamType) {
-      responseHeaders.set("Content-Type", upstreamType);
-    }
+    // OBS HTML'si yalnızca ayrıştırılacak veridir. Yerel sayfa olarak çalıştırılmaz.
+    const type = upstreamType?.split(";")[0].trim().toLowerCase();
+    const media = ["image/jpeg", "image/png", "image/gif", "image/webp", "application/pdf"];
+    responseHeaders.set("Content-Type", media.includes(type) ? type : "text/plain; charset=utf-8");
     responseHeaders.set("Cache-Control", "no-store");
     responseHeaders.set("X-OBS-Final-Url", currentUrl.pathname + currentUrl.search);
     responseHeaders.set("X-OBS-Status", String(upstreamRes.status));
 
-    const mergedCookies = serializeCookieJar(cookieJar);
-    if (mergedCookies) {
-      responseHeaders.set("X-OBS-Set-Cookie", mergedCookies);
-    }
-
-    // İstek gövdesi artık gerekli değil; referansı bırak.
-    payload = null;
     return new Response(upstreamRes.body, {
       status: upstreamRes.status,
       headers: responseHeaders,

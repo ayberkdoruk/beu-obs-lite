@@ -1,4 +1,4 @@
-import { parseEnrolledCoursesHtml, parseGradesHtml, parseGradeStatsLink, parseGradeStatsHtml, examKey, parsePortalPage, parseSiteHomeHtml, parseStudentOverviewHtml, parseStudentFaculty, parseStudentClassYear } from "./parser.js";
+import { parseEnrolledCoursesHtml, parseGradesHtml, gradeSlots, gradeValue, parsePortalPage, parseSiteHomeHtml, parseStudentOverviewHtml, parseStudentFaculty, parseStudentClassYear } from "./parser.js";
 import { getPref, setPref } from "./prefs.js";
 import { applyStaticTranslations, getLang, setLang, t } from "./i18n.js";
 
@@ -13,12 +13,10 @@ const SITE_HOME_PATH = "/__site/home";
 const SITE_ITEM_LIMIT = 5;
 const TRANSCRIPT_LABEL = "Transkript"; // OBS menüsündeki bağlantı adı
 
-// Oturum verisi yalnızca sessionStorage'da tutulur ve çıkışta silinir.
-// Tema ve dil tercihleri çerezdedir ve çıkışta silinmez.
-const STORAGE_KEYS = {
-  cookies: "obs_cookies",
-  authenticated: "obs_authenticated",
-};
+sessionStorage.removeItem("obs_cookies"); // Eski sürümden kalan OBS çerezlerini temizle.
+const tabId = sessionStorage.getItem("beun_tab") || crypto.randomUUID();
+sessionStorage.setItem("beun_tab", tabId);
+const STORAGE_KEYS = { authenticated: "obs_authenticated" };
 const PREF_KEYS = {
   theme: "beu_theme",
 };
@@ -82,15 +80,8 @@ let overviewLoading = false;
 let currentView = null; // { category, parsed } — dil değişince yeniden çizmek için
 let siteFeed = { status: "loading", news: [], announcements: [] };
 let siteFeedRequest = 0; // Çıkıştan sonra gelen eski yanıtlar yok sayılır.
-let gradeCards = new Map(); // Ders → ekrandaki kartı; ortalama gelince yalnızca o kart yenilenir.
-const classAverageCache = new Map(); // Yalnızca bellekte tutulur, çıkışta silinir.
-let classAverageQueue = Promise.resolve();
 let categoryRequest = 0; // Sayfa veya dönem değişince eski isteğin yanıtı yok sayılır.
 let overviewPending = Promise.resolve();
-
-function getStoredCookies() {
-  return sessionStorage.getItem(STORAGE_KEYS.cookies) || "";
-}
 
 function getTheme() {
   return document.body.dataset.theme === "dark" ? "dark" : "light";
@@ -145,6 +136,7 @@ async function setProfilePhoto(src) {
   }
 
   try {
+    const generation = sessionGeneration;
     const imageUrl = new URL(src, `${OBS_ORIGIN}${INDEX_PATH}`);
     if (imageUrl.origin !== OBS_ORIGIN) return;
     const { response } = await obsFetch(`${imageUrl.pathname}${imageUrl.search}`, {
@@ -153,8 +145,10 @@ async function setProfilePhoto(src) {
     });
     if (!response.ok || !response.headers.get("Content-Type")?.startsWith("image/")
       || sessionStorage.getItem(STORAGE_KEYS.authenticated) !== "1") return;
+    const blob = await response.blob();
+    if (generation !== sessionGeneration) return;
     if (profileObjectUrl) URL.revokeObjectURL(profileObjectUrl);
-    profileObjectUrl = URL.createObjectURL(await response.blob());
+    profileObjectUrl = URL.createObjectURL(blob);
     els.profileImage.src = profileObjectUrl;
     els.profileImage.classList.remove("hidden");
     els.profileFallback.classList.add("hidden");
@@ -174,64 +168,36 @@ function updateDashboardOverview(html) {
   return overview;
 }
 
-// Fakülte ve sınıf bilgisi. Bulunamayan alan boş bırakılır.
-async function loadStudentPlacement(homeHtml) {
-  const fetchPage = async (path) => (await obsFetch(path, { method: "GET", refererPath: INDEX_PATH })).response.text();
-  const readClassYear = async () => {
-    const direct = parseStudentClassYear(await fetchPage(GENERAL_INFO_PATH));
-    if (direct) return direct;
-    // Bazı OBS sayfaları yalnızca menü bağlantısından açılır.
-    const { link } = await findMenuLink("Genel Bilgiler");
-    return link ? parseStudentClassYear(await fetchPage(link.path)) : "";
-  };
-  const classYear = await readClassYear().catch(() => "");
-  return { classYear, faculty: parseStudentFaculty(homeHtml) };
-}
-
+// Ana sayfa yalnızca öğrenci kartındaki bilgileri ister.
 async function loadDashboardOverview(homeHtml = dashboardHomeHtml) {
+  const generation = sessionGeneration;
   overviewLoading = true;
   renderOverview();
-  const homeTargets = homeHtml ? extractNavigationTargets(parseHtml(homeHtml), INDEX_PATH) : [];
-  const frameTargets = homeTargets.filter(({ label }) => label.startsWith("iframe:")).slice(0, 3);
-  const frameResults = await Promise.allSettled(frameTargets.map(({ path }) =>
-    obsFetch(path, { method: "GET", refererPath: INDEX_PATH }).then(async (result) => ({ ...result, html: await result.response.text() }))
-  ));
-  const framePages = frameResults
-    .filter((result) => result.status === "fulfilled" && !isLoginPage(parseHtml(result.value.html), result.value.finalUrl))
-    .map((result) => result.value);
-  const placementPending = loadStudentPlacement(homeHtml);
-  const requests = await Promise.allSettled([
-    obsFetch(CATEGORIES.grades.path, { method: "GET", refererPath: INDEX_PATH }).then(async (result) => ({ ...result, html: await result.response.text() })),
-    obsFetch(CATEGORIES.enrolled.path, { method: "GET", refererPath: INDEX_PATH }).then(async (result) => ({ ...result, html: await result.response.text() })),
-  ]);
-  const gradeResult = requests[0].status === "fulfilled" ? requests[0].value : null;
-  const enrolledResult = requests[1].status === "fulfilled" ? requests[1].value : null;
-  const gradePage = gradeResult && !isLoginPage(parseHtml(gradeResult.html), gradeResult.finalUrl)
-    ? parseGradesHtml(gradeResult.html)
-    : null;
-  const enrolledPage = enrolledResult && !isLoginPage(parseHtml(enrolledResult.html), enrolledResult.finalUrl)
-    ? parseEnrolledCoursesHtml(enrolledResult.html)
-    : null;
-  const gradeOverview = gradeResult && gradePage ? parseStudentOverviewHtml(gradeResult.html) : {};
-  const enrolledOverview = enrolledResult && enrolledPage ? parseStudentOverviewHtml(enrolledResult.html) : {};
-  const extraOverviews = framePages.map(({ html }) => parseStudentOverviewHtml(html));
-  const extraValue = (key) => extraOverviews.map((overview) => overview[key]).find(Boolean) || "";
-
-  const placement = await placementPending;
-  if (homeHtml !== dashboardHomeHtml || sessionStorage.getItem(STORAGE_KEYS.authenticated) !== "1") return;
-  dashboardOverview = {
-    ...dashboardOverview,
-    ...placement,
-    studentNumber: dashboardOverview.studentNumber || extraValue("studentNumber"),
-    faculty: extraValue("faculty") || placement.faculty,
-    agno: extraValue("agno") || gradeOverview.agno || enrolledOverview.agno || dashboardOverview.agno,
-    registrationDate: extraValue("registrationDate") || gradeOverview.registrationDate || enrolledOverview.registrationDate || dashboardOverview.registrationDate,
-    activeTerm: (gradePage?.semesters.find((semester) => semester.value === gradePage.selectedSemester)?.label)
-      || (enrolledPage?.semesters.find((semester) => semester.value === enrolledPage.selectedSemester)?.label)
-      || gradeOverview.activeTerm || enrolledOverview.activeTerm || extraValue("activeTerm") || dashboardOverview.activeTerm,
-    learningInfo: extraValue("learningInfo") || gradeOverview.learningInfo || enrolledOverview.learningInfo
-      || enrolledPage?.courses.find((course) => course.program)?.program || dashboardOverview.learningInfo,
+  const targets = extractNavigationTargets(parseHtml(homeHtml), INDEX_PATH);
+  const frame = targets.find(item => item.label === "iframe: IFRAME1")
+    || targets.find(item => item.label.startsWith("iframe:"));
+  const readPage = async path => {
+    const { response, finalUrl } = await obsFetch(path, { refererPath: INDEX_PATH });
+    const html = await response.text();
+    return response.ok && !isLoginPage(parseHtml(html), finalUrl) ? html : "";
   };
+  const [summary, general] = await Promise.all([
+    frame ? readPage(frame.path).catch(() => "") : "",
+    readPage(GENERAL_INFO_PATH).catch(() => ""),
+  ]);
+  if (generation !== sessionGeneration) return;
+  const extra = summary ? parseStudentOverviewHtml(summary) : {};
+  for (const key of ["studentNumber", "faculty", "agno", "registrationDate", "activeTerm", "learningInfo"]) {
+    if (extra[key]) dashboardOverview[key] = extra[key];
+  }
+  dashboardOverview.faculty ||= parseStudentFaculty(homeHtml);
+  let classYear = parseStudentClassYear(general) || parseStudentClassYear(summary);
+  if (!classYear) {
+    const link = targets.find(item => item.label === "Genel Bilgiler" && item.path !== GENERAL_INFO_PATH);
+    if (link) classYear = parseStudentClassYear(await readPage(link.path).catch(() => ""));
+    if (generation !== sessionGeneration) return;
+  }
+  dashboardOverview.classYear = classYear;
   overviewLoading = false;
   renderOverview();
 }
@@ -335,18 +301,18 @@ async function fetchSiteFeed() {
   renderSiteFeed();
 }
 
-function setStoredCookies(cookieStr) {
-  if (cookieStr) {
-    sessionStorage.setItem(STORAGE_KEYS.cookies, cookieStr);
-  }
+let sessionGeneration = 0;
+let sessionTimer;
+function resetIdleTimer() {
+  clearTimeout(sessionTimer);
+  sessionTimer = setTimeout(expireSession, 20 * 60 * 1000);
 }
 
-let sessionGeneration = 0;
 function clearSession() {
+  clearTimeout(sessionTimer);
   sessionGeneration += 1;
   els.loginForm.reset();
   if (history.state) history.replaceState(null, "");
-  sessionStorage.removeItem(STORAGE_KEYS.cookies);
   sessionStorage.removeItem(STORAGE_KEYS.authenticated);
   activeCategoryKey = null;
   activeFormState = null;
@@ -358,13 +324,13 @@ function clearSession() {
   siteFeedRequest += 1;
   overviewPending = Promise.resolve();
   categoryRequest += 1;
-  classAverageCache.clear();
-  gradeCards = new Map();
   siteFeed = { status: "loading", news: [], announcements: [] };
   if (profileObjectUrl) URL.revokeObjectURL(profileObjectUrl);
   profileObjectUrl = null;
   releaseTranscript();
   els.moduleContent.replaceChildren();
+  els.moduleFilters.replaceChildren();
+  els.semesterSelect.replaceChildren();
   els.profileImage.removeAttribute("src");
   els.profileImage.classList.add("hidden");
   els.profileFallback.classList.remove("hidden");
@@ -395,6 +361,7 @@ function clearStatus() {
 }
 
 function setLoginLoading(isLoading) {
+  els.refreshCaptchaBtn.disabled = isLoading;
   els.loginSubmitBtn.disabled = isLoading || !captchaObjectUrl;
   els.loginSubmitBtn.textContent = isLoading ? t("Giriş yapılıyor...") : t("Giriş Yap");
 }
@@ -420,6 +387,8 @@ function showDashboardHub() {
   activeFormState = null;
   activeFilterValues = {};
   currentView = null;
+  releaseTranscript();
+  els.moduleContent.replaceChildren();
   els.loginSection.classList.add("hidden");
   els.dashboardSection.classList.remove("hidden");
   els.categoryHub.classList.remove("hidden");
@@ -441,10 +410,9 @@ function showModuleView(title) {
 async function obsFetch(path, { method = "GET", body = null, headers = {}, refererPath = LOGIN_PATH } = {}) {
   const generation = sessionGeneration;
   const reqHeaders = new Headers(headers);
-  const cookies = getStoredCookies();
-  if (cookies) {
-    reqHeaders.set("X-OBS-Cookie", cookies);
-  }
+  if (!path.startsWith("/oibs/")) throw new Error(t("OBS bağlantısı başlatılamadı."));
+  if (sessionStorage.getItem(STORAGE_KEYS.authenticated) === "1") resetIdleTimer();
+  reqHeaders.set("X-OBS-Tab", tabId);
   reqHeaders.set("X-OBS-Referer", `${OBS_ORIGIN}${refererPath}`);
 
   const response = await fetch(`${WORKER_BASE_URL}${path}`, {
@@ -456,11 +424,6 @@ async function obsFetch(path, { method = "GET", body = null, headers = {}, refer
   });
 
   if (generation !== sessionGeneration) throw new Error(t("Oturum süresi doldu, lütfen tekrar giriş yapın."));
-  const updatedCookies = response.headers.get("X-OBS-Set-Cookie");
-  if (updatedCookies) {
-    setStoredCookies(updatedCookies);
-  }
-
   const finalUrl = response.headers.get("X-OBS-Final-Url") || path;
   return { response, finalUrl };
 }
@@ -480,6 +443,7 @@ async function followAutoPostForms(initialHtml, initialUrl) {
       fields.set(input.name, input.value || "");
     }
     const target = new URL(form.getAttribute("action"), `${OBS_ORIGIN}${url}`);
+    if (target.origin !== OBS_ORIGIN || !/^\/oibs\/(?:std\/)?redirect\.aspx$/i.test(target.pathname)) break;
     const result = await obsFetch(`${target.pathname}${target.search}`, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -530,6 +494,7 @@ async function findMenuLink(label) {
 // OBS'nin ürettiği orijinal transkript PDF'ini alır. Bağlantı oturuma özel olduğu için
 // güncel menüden okunur; belge yalnızca bellekte tutulur.
 async function loadTranscript() {
+  const request = categoryRequest;
   releaseTranscript();
   const { expired, link } = await findMenuLink(TRANSCRIPT_LABEL);
   if (expired) return { expired: true };
@@ -540,6 +505,7 @@ async function loadTranscript() {
   for (let step = 0; step < 4 && path; step += 1) {
     const { response, finalUrl } = await obsFetch(path, { method: "GET", refererPath: referer });
     const bytes = await response.arrayBuffer();
+    if (request !== categoryRequest) return {};
     if (response.ok && new TextDecoder().decode(bytes.slice(0, 5)) === "%PDF-") {
       // Tür sabitlenir: içerik hiçbir koşulda sayfa olarak çalıştırılmaz.
       transcriptObjectUrl = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
@@ -632,6 +598,7 @@ async function loadCaptchaImage() {
 }
 
 async function initLoginPage() {
+  els.refreshCaptchaBtn.disabled = true;
   els.loginSubmitBtn.disabled = true;
   els.captchaCode.value = "";
   els.captchaImg.removeAttribute("src");
@@ -656,6 +623,8 @@ async function initLoginPage() {
     await loadCaptchaImage();
   } catch (err) {
     showError(err.message || t("OBS bağlantısı başlatılamadı."));
+  } finally {
+    els.refreshCaptchaBtn.disabled = false;
   }
 }
 
@@ -761,97 +730,6 @@ function createLetterBadge(letter) {
   return badge;
 }
 
-// Not değeri: küçük etiket, altında rakam. Girilmemiş not soluk görünür.
-function createScore(label, value, { classAverage = "" } = {}) {
-  const score = document.createElement("div");
-  const labelEl = document.createElement("span");
-  labelEl.className = "metric-label block";
-  labelEl.textContent = label;
-  const valueEl = document.createElement("span");
-  const missing = !value || value === "--";
-  valueEl.className = `block text-xl leading-tight tabular-nums ${missing ? "text-slate-400" : "font-semibold text-slate-900"}`;
-  valueEl.textContent = value || "--";
-  score.append(labelEl, valueEl);
-  if (classAverage) {
-    const averageEl = document.createElement("span");
-    averageEl.className = "mt-0.5 block whitespace-nowrap text-xs tabular-nums text-slate-500";
-    averageEl.textContent = `${t("Sınıf ort.")} ${classAverage}`;
-    score.appendChild(averageEl);
-  }
-  return score;
-}
-
-// ---------------------------------------------------------------------------
-// Modül görünümleri
-// ---------------------------------------------------------------------------
-
-// Sınıf ortalamaları OBS'de her dersin ayrı "İstatistik" sayfasındadır. Notlar gösterildikten sonra
-// sırayla okunur: OBS seçilen dersi oturumda tuttuğu için iki paralel istek bile yanlış dersi döndürür
-// ve oturumu kapatır. Dönem hızlıca değişirse yeni yükleme de öncekinin bitmesini bekler.
-function loadClassAverages(parsed) {
-  classAverageQueue = classAverageQueue.then(() => readClassAverages(parsed)).catch(() => {});
-  return classAverageQueue;
-}
-
-async function readClassAverages(parsed) {
-  const isCurrent = () => currentView?.parsed === parsed && activeCategoryKey === "grades";
-  const { path } = CATEGORIES.grades;
-  let failed = false;
-
-  for (const course of parsed.courses) {
-    if (!isCurrent()) return;
-    const hasGrade = [course.average, ...course.exams.map((exam) => exam.score)].some((value) => value && value !== "--");
-    if (!course.statsTarget || !hasGrade) continue;
-    const cacheKey = [parsed.selectedSemester, course.code, course.branch, ...course.exams.map((exam) => exam.score), course.average].join("|");
-    let stats = classAverageCache.get(cacheKey);
-    if (!stats) {
-      try {
-        const popup = await obsFetch(path, {
-          method: "POST",
-          headers: { "Content-Type": "application/x-www-form-urlencoded" },
-          body: new URLSearchParams({
-            ...parsed.formState,
-            cmbDonemler: parsed.selectedSemester,
-            __EVENTTARGET: course.statsTarget,
-            __EVENTARGUMENT: "",
-          }).toString(),
-          refererPath: path,
-        });
-        const popupHtml = await popup.response.text();
-        if (!isCurrent()) return;
-        const link = parseGradeStatsLink(popupHtml);
-        if (!link) {
-          // Not listesi dönmediyse oturum kapanmıştır; kalan dersler için istek atılmaz.
-          if (!popup.response.ok || !parseHtml(popupHtml).querySelector("#grd_not_listesi")) {
-            failed = true;
-            break;
-          }
-          continue;
-        }
-        const target = new URL(link, `${OBS_ORIGIN}${path}`);
-        if (target.origin !== OBS_ORIGIN) continue;
-        const page = await obsFetch(`${target.pathname}${target.search}`, { method: "GET", refererPath: path });
-        stats = parseGradeStatsHtml(await page.response.text());
-      } catch {
-        failed = true;
-        break;
-      }
-      if (!isCurrent()) return;
-      // Başka bir dersin sayfası geldiyse yanlış ortalama göstermektense hiç gösterilmez.
-      if (stats.code !== course.code) {
-        failed = true;
-        continue;
-      }
-      classAverageCache.set(cacheKey, stats);
-    }
-    course.classAverages = stats;
-    const card = createGradeCard(course);
-    gradeCards.get(course)?.replaceWith(card);
-    gradeCards.set(course, card);
-  }
-  if (failed && isCurrent()) showStatus(t("Sınıf ortalamalarının bir kısmı alınamadı."));
-}
-
 function renderGradesContent(parsed) {
   els.moduleCount.textContent = t("{n} ders", { n: parsed.courses.length });
   if (parsed.courses.length === 0) {
@@ -860,55 +738,46 @@ function renderGradesContent(parsed) {
   }
 
   const list = document.createElement("div");
-  list.className = "surface divide-y divide-slate-200";
-
-  gradeCards = new Map(parsed.courses.map((course) => [course, createGradeCard(course)]));
-  list.append(...gradeCards.values());
+  list.className = "grade-grid";
+  list.append(...parsed.courses.map(createGradeCard));
   els.moduleContent.appendChild(list);
+}
+
+function gradeText(tag, className, text) {
+  const element = document.createElement(tag);
+  element.className = className;
+  element.textContent = text;
+  return element;
 }
 
 function createGradeCard(course) {
   const card = document.createElement("article");
-  card.className = "course-row grade-row";
-
-  const identity = document.createElement("div");
-  identity.className = "min-w-0";
-  const courseName = document.createElement("h3");
-  courseName.className = "font-semibold leading-snug text-slate-900";
-  courseName.textContent = course.name;
-  const meta = document.createElement("p");
-  meta.className = "mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm text-slate-500";
-  const code = document.createElement("span");
-  code.textContent = [course.code, course.branch && t("Şube") + " " + course.branch].filter(Boolean).join(", ");
-  const status = document.createElement("span");
-  status.className = `tag ${getStatusPillClasses(course.resultStatus, course.passStatus)}`;
-  status.textContent = course.passStatus && course.passStatus !== "--"
-    ? `${course.resultStatus}, ${course.passStatus}`
-    : course.resultStatus;
-  meta.append(code);
-  if (status.textContent) meta.append(status);
-  identity.append(courseName, meta);
-
+  card.className = "surface grade-card";
+  const header = document.createElement("header");
+  const meta = [course.code, course.branch && t("Şube") + " " + course.branch].filter(Boolean);
+  header.append(gradeText("p", "grade-code", meta.join(" · ")), gradeText("h3", "grade-name", course.name));
   const exams = document.createElement("div");
   exams.className = "exam-scores";
-  for (const exam of course.exams) {
-    exams.appendChild(createScore(t(exam.label), exam.score, { classAverage: exam.classAverage || course.classAverages?.exams[examKey(exam.label)] }));
+  for (const exam of gradeSlots(course.exams)) {
+    const box = document.createElement("div");
+    const score = gradeValue(exam.score);
+    box.className = score === "-" ? "exam-box pending" : "exam-box";
+    const label = [t(exam.label), exam.number].filter(Boolean).join(" ");
+    box.append(
+      gradeText("span", "exam-label", label),
+      gradeText("strong", /[a-z]/i.test(score) ? "exam-score status-text" : "exam-score", score),
+      gradeText("span", "exam-average", t("Sınıf ort.") + " " + gradeValue(exam.classAverage)),
+    );
+    exams.append(box);
   }
-  if (course.exams.length === 0) {
-    const empty = document.createElement("p");
-    empty.className = "text-sm text-slate-500";
-    empty.textContent = t("Henüz sınav notu girilmedi");
-    exams.appendChild(empty);
-  }
-
-  const result = document.createElement("div");
-  result.className = "flex items-center justify-between gap-3";
-  result.append(
-    createScore(t("Ortalama"), course.average || "--", { classAverage: course.classAverages?.overall }),
-    createLetterBadge(course.letterGrade),
-  );
-
-  card.append(identity, exams, result);
+  const result = document.createElement("footer");
+  result.className = "grade-result";
+  const status = [course.resultStatus, course.passStatus].filter(value => gradeValue(value) !== "-").join(" · ");
+  if (status) result.append(gradeText("span", "tag " + getStatusPillClasses(course.resultStatus, course.passStatus), status));
+  const letter = createLetterBadge(gradeValue(course.letterGrade));
+  letter.setAttribute("aria-label", t("Harf notu") + " " + letter.textContent);
+  result.append(gradeText("span", "average-label", t("Ortalama")), gradeText("strong", "course-average", gradeValue(course.average)), letter);
+  card.append(header, exams, result);
   return card;
 }
 
@@ -1047,105 +916,12 @@ function renderInternshipContent(parsed) {
   els.moduleContent.appendChild(createEmptyBox(t("OBS sayfasında görüntülenecek staj kaydı bulunmuyor.")));
 }
 
-// Ders Programım ve Bölüm Ders Programı: her gün bir sütun, bugünün sütunu işaretli.
-function renderWeeklySchedule(parsed) {
-  const lessonCount = parsed.scheduleDays.reduce((total, day) => total + day.lessons.length, 0);
-  const activeDays = parsed.scheduleDays.filter((day) => day.lessons.length).length;
-  els.moduleCount.textContent = t("{n} ders, {m} gün", { n: lessonCount, m: activeDays });
-
-  if (!lessonCount) {
-    els.moduleContent.appendChild(createEmptyBox(t("Bu dönem için haftalık ders programı bulunamadı.")));
-    return;
-  }
-
-  const grid = document.createElement("div");
-  grid.className = "schedule-grid";
-  const today = new Date().toLocaleDateString("tr-TR", { weekday: "long" });
-
-  for (const day of parsed.scheduleDays) {
-    const isToday = day.name === today;
-    const column = document.createElement("section");
-    column.className = "schedule-day";
-
-    const heading = document.createElement("div");
-    heading.className = `flex items-baseline justify-between gap-2 border-b-2 pb-1.5 ${isToday ? "border-[color:var(--accent)]" : "border-slate-300"}`;
-    const dayName = document.createElement("h3");
-    dayName.className = "font-semibold text-slate-900";
-    dayName.textContent = t(day.name);
-    const dayCount = document.createElement("span");
-    dayCount.className = "text-sm text-slate-500";
-    dayCount.textContent = isToday ? t("Bugün") : day.lessons.length ? t("{n} ders", { n: day.lessons.length }) : "";
-    heading.append(dayName, dayCount);
-
-    column.appendChild(heading);
-    if (!day.lessons.length) {
-      const empty = document.createElement("p");
-      empty.className = "py-1 text-sm text-slate-500";
-      empty.textContent = t("Ders yok");
-      column.appendChild(empty);
-    }
-
-    for (const lesson of day.lessons) {
-      const card = document.createElement("article");
-      card.className = "surface schedule-lesson";
-
-      const time = document.createElement("p");
-      time.className = "lesson-time";
-      time.textContent = [lesson.startTime, lesson.endTime].filter(Boolean).join("–");
-
-      const name = document.createElement("h4");
-      name.className = "lesson-name";
-      name.textContent = lesson.name || t("Ders adı belirtilmemiş");
-
-      const code = document.createElement("p");
-      code.className = "lesson-code";
-      code.textContent = [lesson.code, lesson.branch && `${t("Şube")} ${lesson.branch}`].filter(Boolean).join(", ");
-      card.append(time, name, code);
-
-      const details = document.createElement("dl");
-      details.className = "lesson-details";
-      for (const [label, value] of [[t("Derslik"), lesson.room], [t("Öğretim elemanı"), lesson.instructor]]) {
-        if (value) details.appendChild(createMetric(label, value, "lesson-detail"));
-      }
-      card.appendChild(details);
-      column.appendChild(card);
-    }
-
-    grid.appendChild(column);
-  }
-
-  els.moduleContent.appendChild(grid);
-  equalizeLessonHeights(grid);
-}
-
-// Blokların stilleri style.css'tedir; Tailwind sınıfları sonradan üretildiği için ölçümü yanıltır.
-// Tüm ders blokları en uzun blokla aynı yükseklikte olur. Genişlik değişince (ör. telefon döndürülünce) yeniden ölçülür.
-function equalizeLessonHeights(grid) {
-  const lessons = Array.from(grid.querySelectorAll(".schedule-lesson"));
-  const measure = () => {
-    grid.style.removeProperty("--lesson-height");
-    const tallest = Math.max(...lessons.map((lesson) => lesson.getBoundingClientRect().height));
-    grid.style.setProperty("--lesson-height", `${tallest}px`);
-  };
-  measure();
-  void document.fonts?.ready.then(measure);
-
-  let width = grid.clientWidth;
-  new ResizeObserver(() => {
-    // Sayfa gizlenince genişlik 0 olur; o sırada ölçüm yapılmaz.
-    if (!grid.clientWidth || grid.clientWidth === width) return;
-    width = grid.clientWidth;
-    requestAnimationFrame(measure);
-  }).observe(grid);
-}
-
 const CATEGORIES = {
   grades: {
     title: "Not Listesi",
     path: "/oibs/std/not_listesi_op.aspx",
     parse: parseGradesHtml,
     render: renderGradesContent,
-    afterRender: loadClassAverages,
   },
   enrolled: {
     title: "Alınan Dersler",
@@ -1179,21 +955,6 @@ const CATEGORIES = {
     menuLabel: "Sınav Takvimi",
     parse: (html) => parsePortalPage(html, "exams"),
     render: renderPortalContent,
-  },
-  schedule: {
-    title: "Ders Programım",
-    menuLabel: "Ders Programı",
-    path: "/oibs/std/std_time_table.aspx",
-    parse: (html) => parsePortalPage(html, "schedule"),
-    render: renderWeeklySchedule,
-  },
-  departmentSchedule: {
-    title: "Bölüm Ders Programı",
-    path: "/oibs/std/std_time_table_dep.aspx",
-    // Doğrudan istek OBS'de 500 hatası verir; ilk açılış menü bağlantısından yapılır.
-    menuLabel: "Bölüm Ders Programı",
-    parse: (html) => parsePortalPage(html, "departmentSchedule"),
-    render: renderWeeklySchedule,
   },
   attendance: {
     title: "Devamsızlık Durumu",
@@ -1269,13 +1030,14 @@ async function expireSession() {
   showError(t("Oturum süresi doldu, lütfen tekrar giriş yapın."));
 }
 
-async function openCategory(categoryKey, { semesterValue = null, filterValues = null, filterName = null, retried = false, reopenMenu = false } = {}) {
+async function openCategory(categoryKey, { semesterValue = null, filterValues = null, filterName = null } = {}) {
   const category = CATEGORIES[categoryKey];
   if (!category) return;
 
   const requestId = ++categoryRequest;
   const isStale = () => requestId !== categoryRequest;
   if (activeCategoryKey !== categoryKey) {
+    releaseTranscript();
     activeFilterValues = {};
     activeFormState = null;
     // Önceki sayfanın içeriği yeni başlığın altında görünmesin. Dönem değişiminde içerik yerinde kalır.
@@ -1313,9 +1075,9 @@ async function openCategory(categoryKey, { semesterValue = null, filterValues = 
     let result;
     const isPostback = Boolean((semesterValue || Object.keys(activeFilterValues).length) && activeFormState);
     let menuPath = "";
-    if (category.menuLabel && (!isPostback || reopenMenu)) {
+    if (category.menuLabel && !isPostback) {
       // Menü bağlantısı hedef sayfayı oturumda tutar; paralel istekler araya girerse OBS hata sayfası döndürür.
-      await Promise.all([overviewPending, classAverageQueue]);
+      await overviewPending;
       if (isStale()) return;
       const menu = await findMenuLink(category.menuLabel);
       if (isStale()) return;
@@ -1326,12 +1088,6 @@ async function openCategory(categoryKey, { semesterValue = null, filterValues = 
       menuPath = menu.link?.path || "";
     }
     if (isPostback) {
-      // Hata sonrası sayfa menüden yeniden açılır, ardından aynı seçim aynı form durumuyla tekrar gönderilir.
-      if (menuPath) {
-        const reopened = await obsFetch(menuPath, { method: "GET", refererPath: INDEX_PATH });
-        await reopened.response.text();
-        if (isStale()) return;
-      }
       const formData = new URLSearchParams({
         ...activeFormState,
         ...(els.semesterSelect.value ? { cmbDonemler: els.semesterSelect.value } : {}),
@@ -1365,7 +1121,7 @@ async function openCategory(categoryKey, { semesterValue = null, filterValues = 
 
     // BEUN bazı modülleri yalnızca oturuma ait menü bağlantısından açar.
     if (!isPostback && !category.menuLabel && (!result.response.ok || /\/(?:404|error)\.aspx/i.test(result.finalUrl))) {
-      await Promise.all([overviewPending, classAverageQueue]);
+      await overviewPending;
       if (isStale()) return;
       const menu = await findMenuLink(category.menuLabel || category.title);
       if (isStale()) return;
@@ -1378,35 +1134,23 @@ async function openCategory(categoryKey, { semesterValue = null, filterValues = 
         if (isLoginPage(doc, result.finalUrl)) return expireSession();
       }
     }
+    if (!result.response.ok) throw new Error("HTTP " + result.response.status);
     const parsed = category.parse(html);
-    // Program seçicisi de ders de yoksa gelen sayfa ders programı değil, OBS'nin hata sayfasıdır.
-    if (categoryKey === "departmentSchedule" && !parsed.hasData && !parsed.isDepartmentPage) {
-      if (retried) {
-        // Eski seçimin programı yeni seçimin altında kalıp yanıltmasın.
-        currentView = null;
-        els.moduleContent.replaceChildren();
-        els.moduleCount.textContent = "";
-        throw new Error(t("OBS bölüm ders programını döndürmedi. Lütfen tekrar dene."));
-      }
-      // Kullanıcının seçtiği dönem, program ve sınıf yeniden denemede korunur.
-      return openCategory(categoryKey, { semesterValue, filterValues: { ...activeFilterValues }, filterName, retried: true, reopenMenu: true });
-    }
     activeFormState = parsed.formState || null;
     for (const filter of parsed.selectOptions || []) {
-      // Sunucunun döndürdüğü seçim her zaman geçerlidir (ör. program değişince sınıf sıfırlanır).
+      // OBS, dönem değişince filtreleri sıfırlayabilir.
       const selected = filter.options.find((option) => option.selected);
       if (selected) activeFilterValues[filter.name] = selected.value;
     }
-    // Bölüm programı ilk GET'te tablo göstermeyebilir; seçili program/sınıfla bir kez daha istenir.
-    if (categoryKey === "departmentSchedule" && !parsed.hasData && !isPostback && !retried && parsed.selectOptions?.length) {
-      const first = parsed.selectOptions.find((filter) => filter.name === "cmbProgram") || parsed.selectOptions[0];
-      return openCategory(categoryKey, { filterValues: { ...activeFilterValues }, filterName: first.name, retried: true });
-    }
     currentView = { category, parsed };
     renderParsedView(category, parsed);
-    void category.afterRender?.(parsed);
   } catch (err) {
     if (isStale()) return;
+    // Başarısız dönem değişiminde eski notlar önceki dönem etiketiyle kalır.
+    if (currentView && semesterValue) {
+      const previous = currentView.parsed;
+      renderSemesterSelect(previous.semesters, previous.selectedSemester);
+    }
     showStatus(t("{title} yüklenirken hata oluştu: {msg}", { title: t(category.title), msg: err.message }));
   } finally {
     if (!isStale()) setModuleLoading(false);
@@ -1468,6 +1212,7 @@ els.loginForm.addEventListener("submit", async (event) => {
       refererPath: LOGIN_PATH,
     });
 
+    if (response.status === 401) return await expireSession();
     const landed = await followAutoPostForms(await response.text(), finalUrl);
     const html = landed.html;
     const doc = parseHtml(html);
@@ -1490,7 +1235,10 @@ els.loginForm.addEventListener("submit", async (event) => {
     }
     els.password.value = "";
     els.captchaCode.value = "";
+    loginHiddenTokens = {};
+    els.loginForm.reset();
     sessionStorage.setItem(STORAGE_KEYS.authenticated, "1");
+    resetIdleTimer();
     dashboardHomeHtml = html;
     updateDashboardOverview(html);
     showDashboardHub();
@@ -1583,10 +1331,9 @@ updateLangButtons();
 renderOverview();
 
 async function bootstrap() {
-  const existingCookies = getStoredCookies();
   const isAuth = sessionStorage.getItem(STORAGE_KEYS.authenticated) === "1";
 
-  if (existingCookies && isAuth) {
+  if (isAuth) {
     const { response, finalUrl } = await obsFetch(INDEX_PATH, {
       method: "GET",
       refererPath: LOGIN_PATH,
@@ -1608,11 +1355,11 @@ async function bootstrap() {
     }
   } else {
     clearSession();
+    document.documentElement.classList.remove("session-checking");
     await initLoginPage();
   }
 }
 
 bootstrap()
-  // Bağlantı kurulamazsa giriş ekranı kendi hata mesajını gösterir. Oturum silinmez, yenileyince tekrar denenir.
-  .catch(() => initLoginPage())
+  .catch(() => expireSession())
   .finally(() => document.documentElement.classList.remove("session-checking"));

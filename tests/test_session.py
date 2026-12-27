@@ -11,7 +11,7 @@ threading.Thread(target=srv.serve_forever, daemon=True).start()
 BASE = f"http://127.0.0.1:{srv.server_port}/"
 HOME = '<span id="lblOgrenciAdSoyad">Test Kisi</span>'
 LOGIN = '<input id="txtParamT01"><input id="txtSecCode">'
-SESSION = "sessionStorage.setItem('obs_cookies','a=b');sessionStorage.setItem('obs_authenticated','1');"
+SESSION = "sessionStorage.setItem('obs_authenticated','1');"
 # Records whether the login screen was ever painted, from the very first frame.
 WATCH = "window.sawLogin=false;(function f(){const e=document.getElementById('login-section');if(e&&e.getClientRects().length)window.sawLogin=true;requestAnimationFrame(f)})();"
 res = []

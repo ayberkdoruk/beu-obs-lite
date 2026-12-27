@@ -32,8 +32,8 @@ with sync_playwright() as p:
     b=p.chromium.launch(channel="chrome"); pg=b.new_page(); pg.set_default_timeout(5000); pg.set_default_navigation_timeout(20000); state["adv"]=ADV
     errs=[]; pg.on("pageerror",lambda e:errs.append(str(e)))
     pg.route("**/{oibs,__site}/**",handle)
-    pg.add_init_script("sessionStorage.setItem('obs_cookies','a=b');sessionStorage.setItem('obs_authenticated','1')")
-    pg.goto(f"http://127.0.0.1:{srv.server_port}/"); pg.wait_for_selector("#category-hub:not(.hidden)")
+    pg.add_init_script("sessionStorage.setItem('obs_authenticated','1')")
+    pg.goto(f"http://127.0.0.1:{srv.server_port}/"); pg.wait_for_selector(".student-card")
     def op(k):
         pg.evaluate("k=>document.querySelector(`.category-card[data-category=${k}]`).click()",k); pg.wait_for_timeout(300)
     info=lambda:pg.evaluate("({count:document.querySelector('#module-count').innerText,rows:[...document.querySelectorAll('#module-content tbody tr')].map(r=>r.innerText.trim()),text:document.querySelector('#module-content').innerText})")

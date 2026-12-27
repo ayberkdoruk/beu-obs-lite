@@ -31,9 +31,6 @@ FEED = """<a href="/tr/news/example"><h3>Kampüs haberi</h3></a>
 <a href="/tr/news/example"><h3>Tekrar</h3></a>
 <a href="https://example.invalid/tr/news/example"><h3>Yabancı</h3></a>
 <a href="/tr/announcements/example"><span>03</span><span>Mar</span><p>Örnek duyuru</p></a>"""
-PIVOT = """<div class="tt-pivot-frame"><table id="grdPivot" class="myGridClass">
-<thead><tr><th>Saat</th><th>Pazartesi</th></tr></thead>
-<tbody><tr><td>09:00-09:50</td><td>Örnek Çizelge</td></tr></tbody></table></div>"""
 PAGES = {
     "login.aspx": LOGIN,
     "index.aspx": HOME,
@@ -41,8 +38,6 @@ PAGES = {
     "not_listesi_op.aspx": GRADE,
     "ders_yoklama_durum.aspx": REPEATER,
     "staj_bilgileri.aspx": REPEATER.replace("Yoklama Girişi Yapılmamış", "Staj kaydı"),
-    "std_time_table.aspx": TERM + PIVOT,
-    "std_time_table_dep.aspx": TERM + PIVOT,
     "ogr_danisman.aspx": '<span id="lblAdSoyad">Örnek Danışman</span>',
     "ogr_alinan_dersler.aspx": TERM + '<div id="coursesContainer"><div class="course-card-item">'
                                '<div class="course-name">Örnek Ders</div></div></div>',
@@ -58,7 +53,7 @@ def run():
     handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=ROOT)
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    errors, posts = [], []
+    errors, posts, requests = [], [], []
 
     def intercept(route):
         req = route.request
@@ -69,6 +64,8 @@ def run():
                    "X-OBS-Set-Cookie": "sample=test", "Content-Type": "text/html; charset=utf-8"}
         if req.method == "OPTIONS":
             return route.fulfill(status=204, headers=headers)
+        requests.append(name)
+        assert "x-obs-cookie" not in req.headers
         body = PAGES.get(name, "")
         if name == "start.aspx" and urlsplit(req.url).query == "gkm=pdf":
             headers["Content-Type"] = "application/pdf"
@@ -101,6 +98,9 @@ def run():
         expect(page.locator("#site-news-list a")).to_have_count(1)
         expect(page.locator("#site-announcements-list")).to_contain_text("Örnek duyuru")
         assert posts[0][1]["__VIEWSTATE"] == ["fixture"]
+        expect(page.locator(".category-card")).to_have_count(8)
+        assert "not_listesi_op.aspx" not in requests and "ogr_alinan_dersler.aspx" not in requests
+        assert not page.evaluate("sessionStorage.getItem('obs_cookies')")
         for category, outputs in [
             ("grades", ["Örnek Ders", "65.2", "BA", "Şube 2"]),
             ("attendance", ["Yoklama Girişi Yapılmamış"]),
@@ -108,14 +108,14 @@ def run():
             ("enrolled", ["Örnek Ders"]),
             ("internship", ["Staj kaydı"]),
             ("calendar", ["Dönem Başlangıcı", "Takvim Adı"]),
-            ("schedule", ["Örnek Çizelge", "09:00"]),
-            ("departmentSchedule", ["Örnek Çizelge", "09:00"]),
             ("transcript", ["Belgeyi aç", "İndir"]),
             ("exams", ["Salon A", "01.01.2030", "TST101"]),
         ]:
             page.click(f'[data-category="{category}"]')
             for text in outputs:
                 expect(page.locator("#module-content")).to_contain_text(text)
+        assert requests.count("not_listesi_op.aspx") == 1
+        assert len(posts) == 1
         page.select_option('[data-filter-name="cmbSinavTipi"]', "1")
         expect(page.locator("#module-loading")).to_be_hidden()
         assert posts[-1][0] == "sinav_takvimi.aspx"
@@ -129,7 +129,7 @@ def run():
         assert not errors, errors
         browser.close()
     server.shutdown()
-    print("PASS BEUN sign-in, overview, feed, 10 modules, filters, layout and logout")
+    print("PASS BEUN sign-in, overview, feed, 8 modules, filters, layout and logout")
 
 
 if __name__ == "__main__":

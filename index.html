@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="tr">
+<html lang="tr" class="session-checking">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -8,10 +8,6 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2312355b'/%3E%3Cpath d='M32 15l19 8-19 8-19-8 19-8z' fill='%23ffffff'/%3E%3Cpath d='M22 30v9c0 3 4.5 6 10 6s10-3 10-6v-9' fill='none' stroke='%23ffffff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M51 23v9' stroke='%23ffffff' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E" />
   <link href="./utilities.css" rel="stylesheet" />
   <link href="./style.css" rel="stylesheet" />
-  <script>
-    // Açık oturum varsa giriş ekranı hiç çizilmez; oturum doğrulanınca app.js bu sınıfı kaldırır.
-    if (sessionStorage.getItem("obs_cookies") && sessionStorage.getItem("obs_authenticated") === "1") document.documentElement.classList.add("session-checking");
-  </script>
 </head>
 <body class="min-h-screen">
   <header class="app-header">
@@ -78,17 +74,18 @@
               <button id="login-submit-btn" disabled type="submit" data-i18n class="btn btn-primary w-full">Giriş Yap</button>
             </form>
 
-            <p class="mt-6 text-sm leading-relaxed text-slate-500" data-i18n>Şifren tarayıcıda saklanmaz. Bilgiler yalnızca OBS'ye iletilir, oturum sekme kapanınca silinir.</p>
+            <p class="mt-6 text-sm leading-relaxed text-slate-500" data-i18n>Uygulama şifreni kaydetmez. 20 dakika işlem yapmazsan yerel oturumun sona erer.</p>
             <a class="link mt-3 inline-block text-sm" href="https://obs.beun.edu.tr/oibs/std/login.aspx" target="_blank" rel="noopener noreferrer" data-i18n>Resmî OBS ve e-Devlet girişi ↗</a>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- Oturum açıldıktan sonra: masaüstünde solda kalıcı menü, sağda içerik. Mobilde menü ana sayfadaki listedir. -->
+    <!-- Ana sayfada kısayollar, modüllerde yan menü. -->
     <section id="dashboard-section" data-view="home" class="hidden">
       <div class="dashboard-layout">
         <nav class="service-nav" data-i18n-label="Hizmetler">
+          <h3 class="quick-heading" data-i18n>Hızlı erişim</h3>
           <button id="nav-home" type="button" class="nav-item" aria-current="page">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="nav-icon"><path d="M4 11l8-7 8 7v8.5a1 1 0 0 1-1 1h-4.5V14h-5v6.5H5a1 1 0 0 1-1-1V11z"/></svg>
             <span class="nav-title" data-i18n>Ana sayfa</span>
@@ -127,22 +124,8 @@
             </ul>
           </section>
           <section aria-labelledby="planning-tools-title">
-            <h3 id="planning-tools-title" class="nav-heading" data-i18n>Program ve takvim</h3>
+            <h3 id="planning-tools-title" class="nav-heading" data-i18n>Takvimler</h3>
             <ul class="nav-list">
-              <li>
-                <button data-category="schedule" type="button" class="category-card nav-item">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="nav-icon"><rect x="3.5" y="5" width="17" height="16" rx="2"/><path stroke-linecap="round" d="M8 3v4M16 3v4M4 9h16"/></svg>
-                  <span class="min-w-0 flex-1"><span class="nav-title" data-i18n>Ders Programım</span><span class="nav-desc" data-i18n>Haftalık derslerini gün ve saate göre gör.</span></span>
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="nav-chevron"><path d="M9 6l6 6-6 6"/></svg>
-                </button>
-              </li>
-              <li>
-                <button data-category="departmentSchedule" type="button" class="category-card nav-item">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="nav-icon"><path stroke-linecap="round" stroke-linejoin="round" d="M4 20V6l8-3 8 3v14M2.5 20h19M10 20v-4h4v4"/></svg>
-                  <span class="min-w-0 flex-1"><span class="nav-title" data-i18n>Bölüm Ders Programı</span><span class="nav-desc" data-i18n>Program ve sınıf seçerek bölümün çizelgesine bak.</span></span>
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="nav-chevron"><path d="M9 6l6 6-6 6"/></svg>
-                </button>
-              </li>
               <li>
                 <button data-category="exams" type="button" class="category-card nav-item">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="nav-icon"><rect x="4" y="5" width="16" height="15" rx="2"/><path stroke-linecap="round" d="M8 3v4M16 3v4M4 9h16M8 13h3M8 16h6"/></svg>

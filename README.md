@@ -26,7 +26,7 @@ Resmî OBS sekmesindeki oturum aktarılmaz. e-Devlet girişi, şifre sıfırlama
 
 - Öğrenci özeti, AGNO, dönem ve kayıt bilgileri
 - Not listesi, açıklanan sınıf ortalamaları, alınan dersler ve devamsızlık
-- Kişisel ve bölüm ders programları, akademik takvim ve OBS sınav takvimi
+- Akademik takvim ve OBS sınav takvimi
 - Danışman, staj bilgileri ve OBS’nin sunduğu transkript PDF’i
 - [Üniversite ana sayfasındaki](https://beun.edu.tr/) haber ve duyurular
 - Türkçe ve İngilizce arayüz, açık ve koyu tema
@@ -39,14 +39,16 @@ OBS’nin açıklamadığı tarih, not veya derslik bilgileri eksik kalabilir. �
 
 Tarayıcı, giriş formunu kendi bilgisayarınızdaki Node.js sunucusuna gönderir. Sunucu formu HTTPS üzerinden yalnızca obs.beun.edu.tr adresine iletir. Giriş bilgilerini veya yanıt gövdelerini dosyaya yazmaz. Yerel sunucu yalnızca 127.0.0.1 üzerinde dinler. Ağınıza veya internete açmayın.
 
-Oturum çerezleri sekmenin sessionStorage alanında tutulur. Çıkış bu yerel oturumu temizler. Tema ve dil tercihleri çerezlerde kalır. Haberler için beun.edu.tr ana sayfası OBS çerezi olmadan istenir. Haber görselleri üniversitenin içerik sunucularından yüklenir.
+Ana sayfa not listesi ve alınan dersleri önceden yüklemez. Not Listesi açıldığında seçili dönemin tüm dersleri normalde tek OBS isteğiyle gelir. Dönem değişince yeni bir istek gönderilir. Vize ve final her derste, uygulama ve ek sınavlar OBS kaydı varsa gösterilir. Not, sınavın sınıf ortalaması, ders ortalaması ve harf notu için yalnızca OBS'nin verdiği değerler kullanılır. Eksik değerler `-` ile gösterilir. Otomatik arka plan yenilemesi yoktur.
+
+OBS çerezleri yerel sunucunun belleğinde tutulur. Tarayıcı, sekmeye ait bir anahtar ve JavaScript'in okuyamadığı bir yerel oturum çerezi kullanır. Çıkış, sunucunun kapanması veya 20 dakika boyunca OBS isteği yapılmaması yerel oturumu sonlandırır. Ortak bilgisayarda sekmeyi kapatmadan önce çıkış yapın. Tema ve dil tercihleri çerezlerde kalır. Haberler için beun.edu.tr ana sayfası OBS çerezi olmadan istenir. Haber görselleri üniversitenin içerik sunucularından yüklenir.
 
 ## Geliştirme
 
 - `app.js` oturumu, menüyü ve ekranları yönetir. `parser.js` OBS sayfalarını ayrıştırır.
 - `server.mjs` arayüzü sunar ve istekleri `worker/src/index.js` üzerinden iletir. Yerel kullanımda uzak bir Worker çalışmaz.
 - `utilities.css` derlenmiş Tailwind stilleridir. Sınıflar değişirse proje kökünde `npx tailwindcss@3.4.17 -c tailwind.config.cjs -o utilities.css --minify` çalıştırın.
-- `node --test tests/proxy.test.mjs` ile ileticiyi test edin. Arayüz testleri için Python, Playwright ve Chrome gerekir. `tests/test_*.py` dosyalarını ayrı ayrı çalıştırın. Ek bölüm programı senaryoları için `python tests/test_ui.py department` kullanın.
+- `node --test tests/proxy.test.mjs` ile ileticiyi test edin. Arayüz testleri için Python, Playwright ve Chrome gerekir. `tests/test_*.py` dosyalarını ayrı ayrı çalıştırın.
 
 Hata bildirirken kişisel ekran görüntüsü, ham HTML, oturum çerezleri veya oturuma özel bağlantıları paylaşmayın. Örneklerde temsili veriler kullanın.
 
